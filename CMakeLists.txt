@@ -39,6 +39,14 @@ endif()
 
 include(pico-keys-sdk/cmake/options.cmake)
 
+option(NIST_STRICT "Use ML-DSA, ES384, and ES512 (plus Ed448 when EdDSA is enabled) for new credentials" OFF)
+if(NIST_STRICT)
+    set(ENABLE_PQC ON)
+    # P-256 remains available for CTAP key agreement.
+    add_compile_definitions(FIDO_NIST_STRICT=1)
+    message(STATUS "NIST_STRICT credential profile: enabled")
+endif()
+
 option(ENABLE_POWER_ON_RESET "Enable/disable power cycle on reset" ON)
 configure_bool_option(
     ENABLE_POWER_ON_RESET

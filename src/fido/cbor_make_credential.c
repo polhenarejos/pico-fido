@@ -350,52 +350,60 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
         if (strcmp(pubKeyCredParams[i].type.data, "public-key") != 0) {
             continue;
         }
-        if (pubKeyCredParams[i].alg == FIDO2_ALG_ES256 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP256) {
+#ifdef FIDO_NIST_STRICT
+        bool strict_algorithm = pubKeyCredParams[i].alg == FIDO2_ALG_ES384 || pubKeyCredParams[i].alg == FIDO2_ALG_ES512;
+#ifdef MBEDTLS_EDDSA_C
+        strict_algorithm = strict_algorithm || pubKeyCredParams[i].alg == FIDO2_ALG_ED448;
+#endif
+#ifdef ENABLE_PQC
+        strict_algorithm = strict_algorithm || fido_is_mldsa_alg((int)pubKeyCredParams[i].alg);
+#endif
+        if (!strict_algorithm) {
+            continue;
+        }
+#endif
+        if ((pubKeyCredParams[i].alg == FIDO2_ALG_ES256 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP256) && fido_curve_is_enabled(PHY_CURVE_SECP256R1, true)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_P256;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ES384 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP384) {
+        else if ((pubKeyCredParams[i].alg == FIDO2_ALG_ES384 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP384) && fido_curve_is_enabled(PHY_CURVE_SECP384R1, true)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_P384;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ES512 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP512) {
+        else if ((pubKeyCredParams[i].alg == FIDO2_ALG_ES512 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP512) && fido_curve_is_enabled(PHY_CURVE_SECP521R1, true)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_P521;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB256) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB256 && fido_curve_is_enabled(PHY_CURVE_BP256R1, true)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_BP256R1;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB384) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB384 && fido_curve_is_enabled(PHY_CURVE_BP384R1, true)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_BP384R1;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB512) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB512 && fido_curve_is_enabled(PHY_CURVE_BP512R1, true)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_BP512R1;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ES256K
-#ifndef ENABLE_EMULATION
-             && (phy_data.enabled_curves & PHY_CURVE_SECP256K1)
-#endif
-            ) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ES256K && fido_curve_is_enabled(PHY_CURVE_SECP256K1, false)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_P256K1;
             }
         }
 #ifdef MBEDTLS_EDDSA_C
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_EDDSA || pubKeyCredParams[i].alg == FIDO2_ALG_ED25519) {
+        else if ((pubKeyCredParams[i].alg == FIDO2_ALG_EDDSA || pubKeyCredParams[i].alg == FIDO2_ALG_ED25519) && fido_curve_is_enabled(PHY_CURVE_ED25519, true)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_ED25519;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ED448) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ED448 && fido_curve_is_enabled(PHY_CURVE_ED448, true)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_ED448;
             }
@@ -405,7 +413,7 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
             // pass
         }
 #ifdef ENABLE_PQC
-        else if (alg == 0 && fido_is_mldsa_alg((int)pubKeyCredParams[i].alg)) {
+        else if (alg == 0 && fido_is_mldsa_alg((int)pubKeyCredParams[i].alg) && fido_mldsa_alg_is_enabled((int)pubKeyCredParams[i].alg)) {
             alg = (int)pubKeyCredParams[i].alg;
         }
 #endif

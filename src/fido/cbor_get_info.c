@@ -172,37 +172,94 @@ int cbor_get_info(void) {
 
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x0A));
 
-    uint8_t curves = 3;
-#ifdef MBEDTLS_EDDSA_C
-    curves++;
-#endif
+    uint8_t algorithms_len = 0;
 #ifdef ENABLE_PQC
-    curves += 3;
-#endif
-#ifndef ENABLE_EMULATION
-    if (phy_data.enabled_curves & PHY_CURVE_SECP256K1) {
-#endif
-        curves++;
-#ifndef ENABLE_EMULATION
+    if (fido_mldsa_alg_is_enabled(FIDO2_ALG_MLDSA44)) {
+        algorithms_len++;
+    }
+    if (fido_mldsa_alg_is_enabled(FIDO2_ALG_MLDSA65)) {
+        algorithms_len++;
+    }
+    if (fido_mldsa_alg_is_enabled(FIDO2_ALG_MLDSA87)) {
+        algorithms_len++;
     }
 #endif
-    CBOR_CHECK(cbor_encoder_create_array(&mapEncoder, &arrayEncoder, curves));
-#ifdef ENABLE_PQC
-    CBOR_CHECK(COSE_public_key(FIDO2_ALG_MLDSA44, &arrayEncoder, &mapEncoder2));
-    CBOR_CHECK(COSE_public_key(FIDO2_ALG_MLDSA65, &arrayEncoder, &mapEncoder2));
-    CBOR_CHECK(COSE_public_key(FIDO2_ALG_MLDSA87, &arrayEncoder, &mapEncoder2));
-#endif
-    CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES512, &arrayEncoder, &mapEncoder2));
-    CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES384, &arrayEncoder, &mapEncoder2));
-    CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES256, &arrayEncoder, &mapEncoder2));
+    if (fido_curve_is_enabled(PHY_CURVE_SECP521R1, true)) {
+        algorithms_len++;
+    }
 #ifdef MBEDTLS_EDDSA_C
-    CBOR_CHECK(COSE_public_key(FIDO2_ALG_EDDSA, &arrayEncoder, &mapEncoder2));
+    if (fido_curve_is_enabled(PHY_CURVE_ED448, true)) {
+        algorithms_len++;
+    }
 #endif
-#ifndef ENABLE_EMULATION
-    if (phy_data.enabled_curves & PHY_CURVE_SECP256K1) {
+    if (fido_curve_is_enabled(PHY_CURVE_SECP384R1, true)) {
+        algorithms_len++;
+    }
+#ifndef FIDO_NIST_STRICT
+    if (fido_curve_is_enabled(PHY_CURVE_SECP256R1, true)) {
+        algorithms_len++;
+    }
+#ifdef MBEDTLS_EDDSA_C
+    if (fido_curve_is_enabled(PHY_CURVE_ED25519, true)) {
+        algorithms_len++;
+    }
 #endif
+    if (fido_curve_is_enabled(PHY_CURVE_SECP256K1, false)) {
+        algorithms_len++;
+    }
+    if (fido_curve_is_enabled(PHY_CURVE_BP256R1, true)) {
+        algorithms_len++;
+    }
+    if (fido_curve_is_enabled(PHY_CURVE_BP384R1, true)) {
+        algorithms_len++;
+    }
+    if (fido_curve_is_enabled(PHY_CURVE_BP512R1, true)) {
+        algorithms_len++;
+    }
+#endif
+    CBOR_CHECK(cbor_encoder_create_array(&mapEncoder, &arrayEncoder, algorithms_len));
+#ifdef ENABLE_PQC
+    if (fido_mldsa_alg_is_enabled(FIDO2_ALG_MLDSA44)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_MLDSA44, &arrayEncoder, &mapEncoder2));
+    }
+    if (fido_mldsa_alg_is_enabled(FIDO2_ALG_MLDSA65)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_MLDSA65, &arrayEncoder, &mapEncoder2));
+    }
+    if (fido_mldsa_alg_is_enabled(FIDO2_ALG_MLDSA87)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_MLDSA87, &arrayEncoder, &mapEncoder2));
+    }
+#endif
+    if (fido_curve_is_enabled(PHY_CURVE_SECP521R1, true)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES512, &arrayEncoder, &mapEncoder2));
+    }
+#ifdef MBEDTLS_EDDSA_C
+    if (fido_curve_is_enabled(PHY_CURVE_ED448, true)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_ED448, &arrayEncoder, &mapEncoder2));
+    }
+#endif
+    if (fido_curve_is_enabled(PHY_CURVE_SECP384R1, true)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES384, &arrayEncoder, &mapEncoder2));
+    }
+#ifndef FIDO_NIST_STRICT
+    if (fido_curve_is_enabled(PHY_CURVE_SECP256R1, true)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES256, &arrayEncoder, &mapEncoder2));
+    }
+#ifdef MBEDTLS_EDDSA_C
+    if (fido_curve_is_enabled(PHY_CURVE_ED25519, true)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_EDDSA, &arrayEncoder, &mapEncoder2));
+    }
+#endif
+    if (fido_curve_is_enabled(PHY_CURVE_SECP256K1, false)) {
         CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES256K, &arrayEncoder, &mapEncoder2));
-#ifndef ENABLE_EMULATION
+    }
+    if (fido_curve_is_enabled(PHY_CURVE_BP256R1, true)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_ESB256, &arrayEncoder, &mapEncoder2));
+    }
+    if (fido_curve_is_enabled(PHY_CURVE_BP384R1, true)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_ESB384, &arrayEncoder, &mapEncoder2));
+    }
+    if (fido_curve_is_enabled(PHY_CURVE_BP512R1, true)) {
+        CBOR_CHECK(COSE_public_key(FIDO2_ALG_ESB512, &arrayEncoder, &mapEncoder2));
     }
 #endif
 

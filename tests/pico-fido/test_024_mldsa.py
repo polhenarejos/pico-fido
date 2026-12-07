@@ -30,6 +30,8 @@ MLDSA_SIZES = {
     -49: (1952, 3309),
     -50: (2592, 4627),
 }
+NIST_STRICT_ALGORITHMS = [*MLDSA_SIZES, -36, -35, -53]
+NIST_STRICT_256_BIT_ALGORITHMS = [-7, -9, -8, -19, -47, -265]
 
 
 def _advertised_mldsa_algorithms(info):
@@ -38,6 +40,11 @@ def _advertised_mldsa_algorithms(info):
         for item in info.algorithms
         if item.get("type") == "public-key" and item.get("alg") in MLDSA_SIZES
     }
+
+
+def _ordered_mldsa_algorithms(info):
+    advertised = _advertised_mldsa_algorithms(info)
+    return [algorithm for algorithm in MLDSA_SIZES if algorithm in advertised]
 
 
 def _make_credential_request(rp_id, key_params, options=None, client_data_hash=None):
@@ -67,7 +74,9 @@ def _is_emulator(device):
 
 
 @pytest.fixture(scope="module")
-def mldsa44_credential(device):
+def mldsa44_credential(device, info):
+    if -48 not in _advertised_mldsa_algorithms(info):
+        pytest.skip("ML-DSA-44 is disabled")
     rp_id = "mldsa-negative.example.com"
     ctap = device.client()._backend.ctap2
     response = ctap.send_cbor(
@@ -80,23 +89,65 @@ def mldsa44_credential(device):
     return rp_id, credential_id
 
 
-def test_get_info_advertises_all_mldsa_modes(info):
-    advertised = _advertised_mldsa_algorithms(info)
-    preferred_algorithms = [item["alg"] for item in info.algorithms[:len(MLDSA_SIZES)]]
+def test_get_info_advertises_enabled_mldsa_modes(info):
+    expected = _ordered_mldsa_algorithms(info)
     advertised_entries = [
         item["alg"]
         for item in info.algorithms
         if item.get("type") == "public-key" and item.get("alg") in MLDSA_SIZES
     ]
-    assert advertised == set(MLDSA_SIZES)
-    assert len(advertised_entries) == len(MLDSA_SIZES)
-    assert preferred_algorithms == list(MLDSA_SIZES)
+    algorithms = [item["alg"] for item in info.algorithms if item.get("type") == "public-key"]
+    assert advertised_entries == expected
+    assert algorithms[:len(expected)] == expected
+
+
+def test_nist_strict_get_info_advertises_only_strict_algorithms(info):
+    algorithms = [item["alg"] for item in info.algorithms if item.get("type") == "public-key"]
+    if not set(algorithms).issubset(NIST_STRICT_ALGORITHMS):
+        pytest.skip("NIST_STRICT is disabled")
+    mldsa_algorithms = [algorithm for algorithm in algorithms if algorithm in MLDSA_SIZES]
+    assert mldsa_algorithms == _ordered_mldsa_algorithms(info)
+    assert algorithms[:len(mldsa_algorithms)] == mldsa_algorithms
+
+
+@pytest.mark.parametrize("algorithm", NIST_STRICT_256_BIT_ALGORITHMS)
+def test_nist_strict_rejects_256_bit_make_credential_algorithms(device, info, algorithm):
+    advertised = {item["alg"] for item in info.algorithms if item.get("type") == "public-key"}
+    if not advertised.issubset(NIST_STRICT_ALGORITHMS):
+        pytest.skip("NIST_STRICT is disabled")
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(
+            Ctap2.CMD.MAKE_CREDENTIAL,
+            _make_credential_request(
+                f"nist-strict-{abs(algorithm)}.example.com",
+                [{"type": "public-key", "alg": algorithm}],
+            ),
+        )
+    assert error.value.code == CtapError.ERR.UNSUPPORTED_ALGORITHM
+
+
+@pytest.mark.parametrize("algorithm", sorted(MLDSA_SIZES))
+def test_make_credential_rejects_disabled_mldsa_modes(device, info, algorithm):
+    if algorithm in _advertised_mldsa_algorithms(info):
+        pytest.skip("ML-DSA mode is enabled")
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(
+            Ctap2.CMD.MAKE_CREDENTIAL,
+            _make_credential_request(
+                f"mldsa-disabled-{abs(algorithm)}.example.com",
+                [{"type": "public-key", "alg": algorithm}],
+            ),
+        )
+    assert error.value.code == CtapError.ERR.UNSUPPORTED_ALGORITHM
 
 
 @pytest.mark.parametrize("algorithm", sorted(MLDSA_SIZES))
 def test_mldsa_make_credential_and_get_assertion(device, info, algorithm):
     advertised = _advertised_mldsa_algorithms(info)
-    assert algorithm in advertised
+    if algorithm not in advertised:
+        pytest.skip("ML-DSA mode is disabled")
 
     public_key_size, signature_size = MLDSA_SIZES[algorithm]
     rp_id = f"mldsa-{abs(algorithm)}.example.com"
@@ -125,32 +176,42 @@ def test_mldsa_make_credential_and_get_assertion(device, info, algorithm):
     assert len(assertion[3]) == signature_size
 
 
-def test_mldsa_algorithm_selection_skips_unsupported_entries(device):
+def test_mldsa_algorithm_selection_skips_unsupported_entries(device, info):
+    enabled_algorithms = _ordered_mldsa_algorithms(info)
+    if not enabled_algorithms:
+        pytest.skip("all ML-DSA modes are disabled")
+    algorithm = enabled_algorithms[0]
+    disabled_algorithm = next((alg for alg in MLDSA_SIZES if alg not in enabled_algorithms), None)
+    key_params = [{"type": "public-key", "alg": -1000}]
+    if disabled_algorithm is not None:
+        key_params.append({"type": "public-key", "alg": disabled_algorithm})
+    key_params.append({"type": "public-key", "alg": algorithm})
     ctap = device.client()._backend.ctap2
     response = ctap.send_cbor(
         Ctap2.CMD.MAKE_CREDENTIAL,
         _make_credential_request(
             "mldsa-algorithm-selection.example.com",
-            [
-                {"type": "public-key", "alg": -1000},
-                {"type": "public-key", "alg": -48},
-            ],
+            key_params,
         ),
     )
 
-    assert response[3]["alg"] == -48
+    assert response[3]["alg"] == algorithm
     _, cose_key = _credential_id_and_cose_key(response[2])
-    assert cose_key[3] == -48
+    assert cose_key[3] == algorithm
 
 
 @pytest.mark.parametrize(
-    ("key_params", "selected_algorithm"),
-    [
-        ([{"type": "public-key", "alg": -49}, {"type": "public-key", "alg": -48}], -49),
-        ([{"type": "public-key", "alg": -48}, {"type": "public-key", "alg": -49}], -48),
-    ],
+    "reverse_order",
+    [False, True],
 )
-def test_mldsa_make_credential_uses_first_supported_algorithm(device, key_params, selected_algorithm):
+def test_mldsa_make_credential_uses_first_supported_algorithm(device, info, reverse_order):
+    enabled_algorithms = _ordered_mldsa_algorithms(info)
+    if len(enabled_algorithms) < 2:
+        pytest.skip("fewer than two ML-DSA modes are enabled")
+    first, second = enabled_algorithms[:2]
+    algorithm_order = (second, first) if reverse_order else (first, second)
+    key_params = [{"type": "public-key", "alg": algorithm} for algorithm in algorithm_order]
+    selected_algorithm = key_params[0]["alg"]
     ctap = device.client()._backend.ctap2
     response = ctap.send_cbor(
         Ctap2.CMD.MAKE_CREDENTIAL,
