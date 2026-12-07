@@ -255,6 +255,9 @@ typedef struct CborCharString {
         } } while (0)
 
 extern CborError COSE_key(mbedtls_ecp_keypair *, int, CborEncoder *, CborEncoder *);
+#ifdef ENABLE_PQC
+extern CborError COSE_mldsa_key(int, const uint8_t *, size_t, CborEncoder *, CborEncoder *);
+#endif
 extern CborError COSE_cached_key(const uint8_t *data, size_t data_len, CborEncoder *mapEncoderParent, CborEncoder *mapEncoder);
 extern CborError COSE_key_shared(mbedtls_ecdh_context *key,
                                  CborEncoder *mapEncoderParent,

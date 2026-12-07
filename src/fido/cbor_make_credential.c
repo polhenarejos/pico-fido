@@ -75,6 +75,11 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
     uint8_t *aut_data = NULL;
     size_t resp_size = 0;
     int curve = -1, alg = 0;
+    bool is_mldsa = false;
+#ifdef ENABLE_PQC
+    fido_mldsa_keypair_t mldsa_keypair = { 0 };
+    uint8_t *mldsa_sig = NULL;
+#endif
     uint8_t flags = 0;
 #ifndef ENABLE_EMULATION
     bool button_pressed = false;
@@ -332,7 +337,7 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
     }
 
     if (pubKeyCredParams_len == 0) {
-        CBOR_ERROR(CTAP2_ERR_MISSING_PARAMETER);
+        CBOR_ERROR(CTAP2_ERR_UNSUPPORTED_ALGORITHM);
     }
 
     for (unsigned int i = 0; i < pubKeyCredParams_len; i++) {
@@ -399,6 +404,11 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
         else if (pubKeyCredParams[i].alg <= FIDO2_ALG_RS256 && pubKeyCredParams[i].alg >= FIDO2_ALG_RS512) {
             // pass
         }
+#ifdef ENABLE_PQC
+        else if (alg == 0 && fido_is_mldsa_alg((int)pubKeyCredParams[i].alg)) {
+            alg = (int)pubKeyCredParams[i].alg;
+        }
+#endif
         //else {
         //    CBOR_ERROR(CTAP2_ERR_CBOR_UNEXPECTED_TYPE);
         //}
@@ -406,7 +416,15 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
             alg = (int)pubKeyCredParams[i].alg;
         }
     }
+#ifdef ENABLE_PQC
+    is_mldsa = fido_is_mldsa_alg(alg);
+    if (is_mldsa) {
+        curve = 0;
+    }
+    if (alg == 0 || (!is_mldsa && curve <= 0)) {
+#else
     if (curve <= 0) {
+#endif
         CBOR_ERROR(CTAP2_ERR_UNSUPPORTED_ALGORITHM);
     }
 
@@ -707,29 +725,56 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
     }
     mbedtls_ecp_keypair ekey;
     mbedtls_ecp_keypair_init(&ekey);
+#ifdef ENABLE_PQC
+    int ret = is_mldsa ? fido_mldsa_keypair(alg, key_seed, key_seed_len, &mldsa_keypair) : fido_load_key(curve, key_seed, &ekey);
+#else
     int ret = fido_load_key(curve, key_seed, &ekey);
+#endif
     if (ret != 0) {
         mbedtls_ecp_keypair_free(&ekey);
         CBOR_ERROR(CTAP1_ERR_OTHER);
     }
-    const mbedtls_ecp_curve_info *cinfo = mbedtls_ecp_curve_info_from_grp_id(ekey.grp.id);
-    if (cinfo == NULL) {
-        mbedtls_ecp_keypair_free(&ekey);
-        CBOR_ERROR(CTAP1_ERR_OTHER);
+#ifdef ENABLE_PQC
+    if (!is_mldsa) {
+#endif
+        const mbedtls_ecp_curve_info *cinfo = mbedtls_ecp_curve_info_from_grp_id(ekey.grp.id);
+        if (cinfo == NULL) {
+            mbedtls_ecp_keypair_free(&ekey);
+            CBOR_ERROR(CTAP1_ERR_OTHER);
+        }
+#ifdef ENABLE_PQC
     }
+#endif
     size_t olen = 0;
     uint32_t ctr = 0;
     if (bump_sign_counter(&ctr) != PICOKEYS_OK) {
         mbedtls_ecp_keypair_free(&ekey);
         CBOR_ERROR(CTAP2_ERR_PROCESSING);
     }
+#ifdef ENABLE_PQC
+    uint8_t cbor_buf[3072] = {0};
+#else
     uint8_t cbor_buf[1024] = {0};
+#endif
     cbor_encoder_init(&encoder, cbor_buf, sizeof(cbor_buf), 0);
+#ifdef ENABLE_PQC
+    if (is_mldsa) {
+        CBOR_CHECK(COSE_mldsa_key(alg, mldsa_keypair.public_key, mldsa_keypair.public_key_len, &encoder, &mapEncoder));
+    }
+    else {
+#endif
     CBOR_CHECK(COSE_key(&ekey, alg, &encoder, &mapEncoder));
+#ifdef ENABLE_PQC
+    }
+#endif
     size_t rs = cbor_encoder_get_buffer_size(&encoder, cbor_buf);
 
     size_t aut_data_len = RP_ID_HASH_LEN + 1 + 4 + (16 + 2 + (options.rk == ptrue ? CRED_RESIDENT_LEN : cred_id_len) + rs) + ext_len;
     aut_data = (uint8_t *) calloc(1, aut_data_len + clientDataHash.len);
+    if (!aut_data) {
+        mbedtls_ecp_keypair_free(&ekey);
+        CBOR_ERROR(CTAP2_ERR_PROCESSING);
+    }
     uint8_t *pa = aut_data;
     memcpy(pa, rp_id_hash, RP_ID_HASH_LEN); pa += RP_ID_HASH_LEN;
     *pa++ = flags;
@@ -751,8 +796,13 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
     }
 
     memcpy(pa, clientDataHash.data, clientDataHash.len);
-    uint8_t hash[64] = {0}, sig[MBEDTLS_ECDSA_MAX_LEN] = {0};
+    uint8_t hash[64] = {0}, ec_sig[MBEDTLS_ECDSA_MAX_LEN] = {0};
+    uint8_t *sig = ec_sig;
+    size_t sig_capacity = sizeof(ec_sig);
     const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+#ifdef ENABLE_PQC
+    if (!is_mldsa) {
+#endif
     if (ekey.grp.id == MBEDTLS_ECP_DP_SECP384R1 || ekey.grp.id == MBEDTLS_ECP_DP_BP384R1) {
         md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA384);
     }
@@ -764,13 +814,15 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
         md = NULL;
     }
 #endif
-    if (md != NULL) {
-        ret = mbedtls_md(md, aut_data, aut_data_len + clientDataHash.len, hash);
+#ifdef ENABLE_PQC
     }
+#endif
 
     bool self_attestation = true;
     if (enterpriseAttestation == 2 || (ka && ka->use_self_attestation == pfalse)) {
-        mbedtls_ecp_keypair_free(&ekey);
+        if (!is_mldsa) {
+            mbedtls_ecp_keypair_free(&ekey);
+        }
         mbedtls_ecp_keypair_init(&ekey);
         uint8_t key[32] = {0};
         if (load_keydev(key) != 0) {
@@ -781,12 +833,30 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
         md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
         self_attestation = false;
     }
-    if (md != NULL) {
-        ret = mbedtls_ecdsa_write_signature(&ekey, mbedtls_md_get_type(md), hash, mbedtls_md_get_size(md), sig, sizeof(sig), &olen, random_fill_iterator, NULL);
+#ifdef ENABLE_PQC
+    if (is_mldsa && self_attestation) {
+        sig_capacity = fido_mldsa_signature_size(alg);
+        mldsa_sig = (uint8_t *)calloc(1, sig_capacity);
+        if (!mldsa_sig) {
+            CBOR_ERROR(CTAP2_ERR_PROCESSING);
+        }
+        sig = mldsa_sig;
+        ret = fido_mldsa_sign(alg, &mldsa_keypair, aut_data, aut_data_len + clientDataHash.len, sig, sig_capacity, &olen);
     }
-#ifdef MBEDTLS_EDDSA_C
     else {
-        ret = mbedtls_eddsa_write_signature(&ekey, aut_data, aut_data_len + clientDataHash.len, sig, sizeof(sig), &olen, MBEDTLS_EDDSA_PURE, NULL, 0, random_fill_iterator, NULL);
+#endif
+        if (md != NULL) {
+            ret = mbedtls_md(md, aut_data, aut_data_len + clientDataHash.len, hash);
+            if (ret == 0) {
+                ret = mbedtls_ecdsa_write_signature(&ekey, mbedtls_md_get_type(md), hash, mbedtls_md_get_size(md), sig, sig_capacity, &olen, random_fill_iterator, NULL);
+            }
+        }
+#ifdef MBEDTLS_EDDSA_C
+        else {
+            ret = mbedtls_eddsa_write_signature(&ekey, aut_data, aut_data_len + clientDataHash.len, sig, sig_capacity, &olen, MBEDTLS_EDDSA_PURE, NULL, 0, random_fill_iterator, NULL);
+        }
+#endif
+#ifdef ENABLE_PQC
     }
 #endif
     mbedtls_ecp_keypair_free(&ekey);
@@ -851,6 +921,9 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
     mbedtls_platform_zeroize(largeBlobKey, sizeof(largeBlobKey));
     CBOR_CHECK(cbor_encoder_close_container(&encoder, &mapEncoder));
     resp_size = cbor_encoder_get_buffer_size(&encoder, ctap_resp->init.data + 1);
+    if (resp_size > CTAP_MAX_PACKET_SIZE) {
+        CBOR_ERROR(CTAP2_ERR_LIMIT_EXCEEDED);
+    }
 
     if (options.rk == ptrue) {
         if (credential_store(cred_id, cred_id_len, rp_id_hash, cbor_buf, rs) != 0) {
@@ -915,6 +988,13 @@ err:
     if (aut_data) {
         free(aut_data);
     }
+#ifdef ENABLE_PQC
+    if (mldsa_sig) {
+        mbedtls_platform_zeroize(mldsa_sig, fido_mldsa_signature_size(alg));
+        free(mldsa_sig);
+    }
+    fido_mldsa_keypair_free(&mldsa_keypair);
+#endif
     if (error != CborNoError) {
         if (error == CborErrorImproperValue) {
             return CTAP2_ERR_CBOR_UNEXPECTED_TYPE;

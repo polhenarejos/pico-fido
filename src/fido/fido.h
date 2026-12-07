@@ -27,6 +27,8 @@
 #include "mbedtls/eddsa.h"
 #endif
 #include "hid/ctap_hid.h"
+#include <stddef.h>
+#include <stdint.h>
 
 #define CTAP_PUBKEY_LEN (65)
 #define KEY_PATH_LEN (32)
@@ -46,6 +48,22 @@ extern void scan_all(void);
 extern mbedtls_ecp_group_id fido_curve_to_mbedtls(int curve);
 extern int mbedtls_curve_to_fido(mbedtls_ecp_group_id id);
 extern int fido_load_key(int curve, const uint8_t *cred_id, mbedtls_ecp_keypair *key);
+extern bool fido_is_mldsa_alg(int alg);
+#ifdef ENABLE_PQC
+typedef struct {
+    uint8_t *public_key;
+    size_t public_key_len;
+    uint8_t *private_key;
+    size_t private_key_len;
+} fido_mldsa_keypair_t;
+
+extern size_t fido_mldsa_public_key_size(int alg);
+extern size_t fido_mldsa_private_key_size(int alg);
+extern size_t fido_mldsa_signature_size(int alg);
+extern int fido_mldsa_keypair(int alg, const uint8_t *key_seed, size_t key_seed_len, fido_mldsa_keypair_t *keypair);
+extern void fido_mldsa_keypair_free(fido_mldsa_keypair_t *keypair);
+extern int fido_mldsa_sign(int alg, const fido_mldsa_keypair_t *keypair, const uint8_t *message, size_t message_len, uint8_t *signature, size_t signature_size, size_t *signature_len);
+#endif
 extern int load_keydev(uint8_t key[32]);
 extern int encrypt(uint8_t protocol, const uint8_t *key, const uint8_t *in, uint16_t in_len, uint8_t *out);
 extern int decrypt(uint8_t protocol, const uint8_t *key, const uint8_t *in, uint16_t in_len, uint8_t *out);
@@ -59,6 +77,9 @@ extern int ecdh(uint8_t protocol, const mbedtls_ecp_point *Q, uint8_t *sharedSec
 #define FIDO2_ALG_ES512     -36 //ECDSA-SHA512
 #define FIDO2_ALG_ECDH_ES_HKDF_256 -25 //ECDH-ES + HKDF-256
 #define FIDO2_ALG_ES256K    -47
+#define FIDO2_ALG_MLDSA44   -48
+#define FIDO2_ALG_MLDSA65   -49
+#define FIDO2_ALG_MLDSA87   -50
 #define FIDO2_ALG_ESP384    -51 //ECDSA-SHA384 P384
 #define FIDO2_ALG_ESP512    -52 //ECDSA-SHA512 P521
 #define FIDO2_ALG_ED448     -53 //EDDSA Ed448
@@ -110,7 +131,11 @@ extern void set_opts(uint8_t);
 #define MAX_CRED_ID_LENGTH        1024
 #define MAX_RESIDENT_CREDENTIALS  256
 #define MAX_CREDBLOB_LENGTH       128
+#ifdef ENABLE_PQC
+#define MAX_MSG_SIZE              CTAP_MAX_PACKET_SIZE
+#else
 #define MAX_MSG_SIZE              1024
+#endif
 #define MAX_PIN_LENGTH            63
 #define MAX_FRAGMENT_LENGTH       (MAX_MSG_SIZE - 64)
 #define MAX_LARGE_BLOB_SIZE       2048

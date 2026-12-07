@@ -112,6 +112,12 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
     size_t allowList_len = 0, creds_len = 0;
     uint8_t *aut_data = NULL;
     bool asserted = false, up = false, uv = false, pinUvAuthProtocol_present = false;
+#ifdef ENABLE_PQC
+    bool is_mldsa = false;
+    fido_mldsa_keypair_t mldsa_keypair = { 0 };
+    uint8_t *mldsa_sig = NULL;
+    size_t mldsa_sig_capacity = 0;
+#endif
     int64_t kty = 2, alg = 0, crv = 0;
     CborByteString kax = { 0 }, kay = { 0 }, salt_enc = { 0 }, salt_auth = { 0 };
     const bool *credBlob = NULL;
@@ -616,6 +622,11 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
         selcred = &credsx[credentialCounter];
     }
 
+#ifndef ENABLE_PQC
+    if (selcred && fido_is_mldsa_alg((int)selcred->alg)) {
+        CBOR_ERROR(CTAP2_ERR_UNSUPPORTED_ALGORITHM);
+    }
+#endif
     int ret = 0;
     const uint8_t *key_seed = NULL;
     size_t key_seed_len = 0;
@@ -748,6 +759,9 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
 
     size_t aut_data_len = RP_ID_HASH_LEN + 1 + 4 + ext_len;
     aut_data = (uint8_t *) calloc(1, aut_data_len + clientDataHash.len);
+    if (!aut_data) {
+        CBOR_ERROR(CTAP2_ERR_PROCESSING);
+    }
     uint8_t *pa = aut_data;
     memcpy(pa, rp_id_hash, RP_ID_HASH_LEN); pa += RP_ID_HASH_LEN;
     *pa++ = flags;
@@ -758,12 +772,38 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
     }
 
     memcpy(pa, clientDataHash.data, clientDataHash.len);
-    uint8_t hash[64] = {0}, sig[MBEDTLS_ECDSA_MAX_LEN] = {0};
+    uint8_t hash[64] = {0}, ec_sig[MBEDTLS_ECDSA_MAX_LEN] = {0};
+    uint8_t *sig = ec_sig;
+    size_t sig_capacity = sizeof(ec_sig);
     const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
     mbedtls_ecp_keypair ekey;
     mbedtls_ecp_keypair_init(&ekey);
     size_t olen = 0;
     if (selcred) {
+#ifdef ENABLE_PQC
+        is_mldsa = fido_is_mldsa_alg((int)selcred->alg);
+        if (is_mldsa) {
+            if (selcred->privateKey.present) {
+                ret = CTAP2_ERR_UNSUPPORTED_ALGORITHM;
+            }
+            else {
+                ret = fido_mldsa_keypair((int)selcred->alg, key_seed, key_seed_len, &mldsa_keypair);
+            }
+            if (ret == 0) {
+                sig_capacity = fido_mldsa_signature_size((int)selcred->alg);
+                mldsa_sig_capacity = sig_capacity;
+                mldsa_sig = (uint8_t *)calloc(1, mldsa_sig_capacity);
+                if (!mldsa_sig) {
+                    ret = CTAP2_ERR_PROCESSING;
+                }
+                else {
+                    sig = mldsa_sig;
+                    ret = fido_mldsa_sign((int)selcred->alg, &mldsa_keypair, aut_data, aut_data_len + clientDataHash.len, sig, mldsa_sig_capacity, &olen);
+                }
+            }
+        }
+        else {
+#endif
         if (selcred->privateKey.present) {
             ret = mbedtls_ecp_read_key(fido_curve_to_mbedtls((int)selcred->curve), &ekey, selcred->privateKey.data, selcred->privateKey.len);
             if (ret == 0) ret = mbedtls_ecp_keypair_calc_public(&ekey, random_fill_iterator, NULL);
@@ -790,11 +830,16 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
 #endif
         if (md != NULL) {
             ret = mbedtls_md(md, aut_data, aut_data_len + clientDataHash.len, hash);
-            ret = mbedtls_ecdsa_write_signature(&ekey, mbedtls_md_get_type(md), hash, mbedtls_md_get_size(md), sig, sizeof(sig), &olen, random_fill_iterator, NULL);
+            if (ret == 0) {
+                ret = mbedtls_ecdsa_write_signature(&ekey, mbedtls_md_get_type(md), hash, mbedtls_md_get_size(md), sig, sig_capacity, &olen, random_fill_iterator, NULL);
+            }
         }
 #ifdef MBEDTLS_EDDSA_C
         else {
-            ret = mbedtls_eddsa_write_signature(&ekey, aut_data, aut_data_len + clientDataHash.len, sig, sizeof(sig), &olen, MBEDTLS_EDDSA_PURE, NULL, 0, random_fill_iterator, NULL);
+            ret = mbedtls_eddsa_write_signature(&ekey, aut_data, aut_data_len + clientDataHash.len, sig, sig_capacity, &olen, MBEDTLS_EDDSA_PURE, NULL, 0, random_fill_iterator, NULL);
+        }
+#endif
+#ifdef ENABLE_PQC
         }
 #endif
     }
@@ -937,6 +982,13 @@ err:
     if (aut_data) {
         free(aut_data);
     }
+#ifdef ENABLE_PQC
+    if (mldsa_sig) {
+        mbedtls_platform_zeroize(mldsa_sig, mldsa_sig_capacity);
+        free(mldsa_sig);
+    }
+    fido_mldsa_keypair_free(&mldsa_keypair);
+#endif
     if (error != CborNoError) {
         if (next == false) {
             reset_gna_state();

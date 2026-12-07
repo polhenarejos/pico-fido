@@ -97,6 +97,13 @@ endif()
 set(USB_ITF_HID 1)
 include(pico-keys-sdk/picokeys_sdk_import.cmake)
 
+if(ENABLE_PQC AND NOT ESP_PLATFORM)
+    foreach(MLDSA_LEVEL 44 65 87)
+        target_compile_definitions(mldsa${MLDSA_LEVEL} PRIVATE
+            "MLD_CONFIG_FILE=\"${CMAKE_CURRENT_LIST_DIR}/src/fido/mldsa_native_config.h\"")
+    endforeach()
+endif()
+
 if(DISABLE_PICO_VAULT)
     set(PICO_VAULT_SDK_SOURCES
         "${CMAKE_CURRENT_LIST_DIR}/pico-keys-sdk/src/fs/vault_container.c"
@@ -118,6 +125,7 @@ endif()
 
 list(APPEND SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/fido.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/fido/fido_mldsa.c
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/object_authorization.c
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/object_provider.c
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/resident_container.c
@@ -173,6 +181,9 @@ set(INCLUDES ${INCLUDES}
 if(NOT ESP_PLATFORM)
     target_sources(pico_fido PUBLIC ${SOURCES})
     target_include_directories(pico_fido PUBLIC ${INCLUDES})
+    if(ENABLE_PQC)
+        target_compile_definitions(pico_fido PRIVATE USB_BUFFER_SIZE=8192)
+    endif()
 
     set(COMMON_COMPILE_OPTIONS
         -Wall
@@ -314,6 +325,23 @@ if(NOT ESP_PLATFORM)
         endif()
         target_link_libraries(fido_otp_container_test PRIVATE mbedtls)
         add_test(NAME fido_otp_container_test COMMAND fido_otp_container_test)
+
+        if(ENABLE_PQC)
+            add_executable(fido_mldsa_test
+                ${CMAKE_CURRENT_LIST_DIR}/src/fido/fido_mldsa.c
+                ${CMAKE_CURRENT_LIST_DIR}/tests/fido_mldsa_test.c
+            )
+            target_include_directories(fido_mldsa_test PRIVATE ${INCLUDES})
+            target_compile_options(fido_mldsa_test PRIVATE -ffunction-sections -fdata-sections)
+            target_compile_definitions(fido_mldsa_test PRIVATE USB_BUFFER_SIZE=8192)
+            if(APPLE)
+                target_link_options(fido_mldsa_test PRIVATE -Wl,-dead_strip)
+            elseif(NOT MSVC)
+                target_link_options(fido_mldsa_test PRIVATE -Wl,--gc-sections)
+            endif()
+            target_link_libraries(fido_mldsa_test PRIVATE mbedtls tinycbor mldsa44 mldsa65 mldsa87)
+            add_test(NAME fido_mldsa_test COMMAND fido_mldsa_test)
+        endif()
 
     else()
         target_link_libraries(

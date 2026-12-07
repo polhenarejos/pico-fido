@@ -176,6 +176,9 @@ int cbor_get_info(void) {
 #ifdef MBEDTLS_EDDSA_C
     curves++;
 #endif
+#ifdef ENABLE_PQC
+    curves += 3;
+#endif
 #ifndef ENABLE_EMULATION
     if (phy_data.enabled_curves & PHY_CURVE_SECP256K1) {
 #endif
@@ -184,12 +187,17 @@ int cbor_get_info(void) {
     }
 #endif
     CBOR_CHECK(cbor_encoder_create_array(&mapEncoder, &arrayEncoder, curves));
+#ifdef ENABLE_PQC
+    CBOR_CHECK(COSE_public_key(FIDO2_ALG_MLDSA44, &arrayEncoder, &mapEncoder2));
+    CBOR_CHECK(COSE_public_key(FIDO2_ALG_MLDSA65, &arrayEncoder, &mapEncoder2));
+    CBOR_CHECK(COSE_public_key(FIDO2_ALG_MLDSA87, &arrayEncoder, &mapEncoder2));
+#endif
+    CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES512, &arrayEncoder, &mapEncoder2));
+    CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES384, &arrayEncoder, &mapEncoder2));
     CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES256, &arrayEncoder, &mapEncoder2));
 #ifdef MBEDTLS_EDDSA_C
     CBOR_CHECK(COSE_public_key(FIDO2_ALG_EDDSA, &arrayEncoder, &mapEncoder2));
 #endif
-    CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES384, &arrayEncoder, &mapEncoder2));
-    CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES512, &arrayEncoder, &mapEncoder2));
 #ifndef ENABLE_EMULATION
     if (phy_data.enabled_curves & PHY_CURVE_SECP256K1) {
 #endif
