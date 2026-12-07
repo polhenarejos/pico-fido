@@ -48,6 +48,7 @@
 
 extern char *rp_id;
 extern size_t rp_id_len;
+extern char *user_name, *display_name;
 extern uint8_t current_fido_operation;
 
 static int fido_unload(void);
@@ -112,6 +113,14 @@ INITIALIZER ( fido_ctor ) {
 
 static int fido_unload(void) {
     fido_object_authorization_session_invalidate();
+    fido_client_pin_context_invalidate();
+    keydev_unlocked = false;
+    has_keydev_dec = false;
+    mbedtls_platform_zeroize(keydev_dec, sizeof(keydev_dec));
+    mbedtls_platform_zeroize(session_pin, sizeof(session_pin));
+    rp_id = user_name = display_name = NULL;
+    rp_id_len = 0;
+    current_fido_operation = OP_NONE;
     return PICOKEYS_OK;
 }
 

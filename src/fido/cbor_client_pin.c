@@ -148,6 +148,16 @@ static void stopUsingPinUvAuthToken(void) {
     }
 }
 
+void fido_client_pin_context_invalidate(void) {
+    stopUsingPinUvAuthToken();
+    memset(&paut, 0, sizeof(paut));
+    memset(&ppaut, 0, sizeof(ppaut));
+    if (hkey_init) {
+        mbedtls_ecdh_free(&hkey);
+        hkey_init = false;
+    }
+}
+
 bool getUserPresentFlagValue(void) {
     if (paut.in_use != true) {
         paut.user_present = false;

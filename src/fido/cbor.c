@@ -102,15 +102,16 @@ void *cbor_thread(void *arg);
 void *cbor_thread(void *arg) {
     (void)arg;
     card_init_core1();
+    uint32_t exit_flag = 0;
     while (1) {
         uint32_t m;
         queue_remove_blocking(&usb_to_card_q, &m);
         uint32_t flag = m + 1;
-        queue_add_blocking(&card_to_usb_q, &flag);
-
         if (m == EV_EXIT) {
+            exit_flag = flag;
             break;
         }
+        queue_add_blocking(&card_to_usb_q, &flag);
         const uint8_t *data = (const uint8_t *)cbor_data;
         size_t len = cbor_len;
         uint8_t cmd = cbor_cmd;
@@ -137,6 +138,9 @@ void *cbor_thread(void *arg) {
 
         flag = EV_EXEC_FINISHED;
         queue_add_blocking(&card_to_usb_q, &flag);
+    }
+    if (exit_flag != 0) {
+        queue_add_blocking(&card_to_usb_q, &exit_flag);
     }
     return NULL;
 }
