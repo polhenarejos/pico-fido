@@ -43,7 +43,10 @@
 #include "mbedtls/x509_csr.h"
 #include "mbedtls/x509_crt.h"
 
+#ifndef DISABLE_PICO_VAULT
+#include "fs/phy.h"
 #include "fido_vault.h"
+#endif
 
 extern uint8_t keydev_dec[32];
 extern bool has_keydev_dec;
@@ -77,13 +80,17 @@ static int cbor_vendor_generic(uint8_t cmd, const uint8_t *data, size_t len) {
     CborByteString pinUvAuthParam = { 0 }, vendorParam = { 0 }, kax = { 0 }, kay = { 0 };
     size_t resp_size = 0;
     uint64_t vendorCmd = 0, pinUvAuthProtocol = 0;
+#ifndef DISABLE_PICO_VAULT
     uint64_t vault_algorithm = 0;
     bool vault_algorithm_present = false;
+#endif
     int64_t kty = 0, alg = 0, crv = 0;
     CborEncoder encoder, mapEncoder, mapEncoder2;
     uint8_t *raw_vendor_params = NULL;
     size_t raw_vendor_params_len = 0;
+#ifndef DISABLE_PICO_VAULT
     bool vault_response_handled = false;
+#endif
 
     CBOR_CHECK(cbor_parser_init(data, len, 0, &parser, &map));
     uint64_t val_c = 1;
@@ -113,10 +120,12 @@ static int cbor_vendor_generic(uint8_t cmd, const uint8_t *data, size_t len) {
                 else if (subpara == 0x02) {
                     CBOR_CHECK(COSE_read_key(&_f2, &kty, &alg, &crv, &kax, &kay));
                 }
+#ifndef DISABLE_PICO_VAULT
                 else if (subpara == 0x03) {
                     CBOR_FIELD_GET_UINT(vault_algorithm, 2);
                     vault_algorithm_present = true;
                 }
+#endif
                 else {
                     CBOR_ADVANCE(2);
                 }
@@ -339,7 +348,13 @@ static int cbor_vendor_generic(uint8_t cmd, const uint8_t *data, size_t len) {
             CBOR_CHECK(cbor_encode_byte_string(&mapEncoder, buffer + sizeof(buffer) - ret, ret));
         }
     }
+#ifndef DISABLE_PICO_VAULT
     else if (cmd == CTAP_VENDOR_VAULT) {
+#ifndef ENABLE_EMULATION
+        if (!(phy_data.opts & PHY_OPT_VAULT)) {
+            CBOR_ERROR(CTAP1_ERR_INVALID_CMD);
+        }
+#endif
         int vault_ctap_error = 0;
         CborError vault_error = vault_vendor_command(vendorCmd, vendorParam, pinUvAuthParam, pinUvAuthProtocol, raw_vendor_params, raw_vendor_params_len, vault_algorithm, vault_algorithm_present, encoder, &resp_size, &vault_response_handled, &vault_ctap_error);
         if (vault_ctap_error != 0) {
@@ -350,13 +365,22 @@ static int cbor_vendor_generic(uint8_t cmd, const uint8_t *data, size_t len) {
             goto err;
         }
     }
+#else
+    else if (cmd == CTAP_VENDOR_VAULT) {
+        CBOR_ERROR(CTAP1_ERR_INVALID_CMD);
+    }
+#endif
     else {
         CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
     }
+#ifndef DISABLE_PICO_VAULT
     if (!vault_response_handled) {
+#endif
         CBOR_CHECK(cbor_encoder_close_container(&encoder, &mapEncoder));
         resp_size = cbor_encoder_get_buffer_size(&encoder, ctap_resp->init.data + 1);
+#ifndef DISABLE_PICO_VAULT
     }
+#endif
 err:
     CBOR_FREE_BYTE_STRING(pinUvAuthParam);
     CBOR_FREE_BYTE_STRING(vendorParam);

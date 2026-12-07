@@ -63,6 +63,14 @@ configure_bool_option(
     "OTP Application: \t\t disabled"
 )
 
+option(DISABLE_PICO_VAULT "Disable Pico Vault support" OFF)
+configure_bool_option(
+    DISABLE_PICO_VAULT
+    DISABLE_PICO_VAULT
+    "Pico Vault: \t\t disabled"
+    "Pico Vault: \t\t enabled"
+)
+
 if(FORBID_DISABLE_AUV)
     add_compile_definitions(FORBID_DISABLE_AUV=1)
 endif()
@@ -88,6 +96,20 @@ endif()
 
 set(USB_ITF_HID 1)
 include(pico-keys-sdk/picokeys_sdk_import.cmake)
+
+if(DISABLE_PICO_VAULT)
+    set(PICO_VAULT_SDK_SOURCES
+        "${CMAKE_CURRENT_LIST_DIR}/pico-keys-sdk/src/fs/vault_container.c"
+        "${CMAKE_CURRENT_LIST_DIR}/pico-keys-sdk/src/vault.c"
+    )
+    list(REMOVE_ITEM PICOKEYS_SOURCES ${PICO_VAULT_SDK_SOURCES})
+    if(TARGET picokeys_sdk)
+        get_target_property(PICOKEYS_SDK_INTERFACE_SOURCES picokeys_sdk INTERFACE_SOURCES)
+        list(REMOVE_ITEM PICOKEYS_SDK_INTERFACE_SOURCES ${PICO_VAULT_SDK_SOURCES})
+        set_property(TARGET picokeys_sdk PROPERTY INTERFACE_SOURCES "${PICOKEYS_SDK_INTERFACE_SOURCES}")
+    endif()
+endif()
+
 SET_BUILD_NUMBER("${CMAKE_CURRENT_LIST_DIR}")
 
 if(NOT ESP_PLATFORM)
@@ -116,11 +138,14 @@ list(APPEND SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/cbor_cred_mgmt.c
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/cbor_config.c
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/cbor_vendor.c
-    ${CMAKE_CURRENT_LIST_DIR}/src/fido/fido_vault.c
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/cbor_large_blobs.c
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/management.c
     ${CMAKE_CURRENT_LIST_DIR}/src/fido/defs.c
 )
+
+if(NOT DISABLE_PICO_VAULT)
+    list(APPEND SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/fido/fido_vault.c)
+endif()
 
 if(ENABLE_OATH_APP)
     list(APPEND SOURCES
@@ -289,6 +314,18 @@ if(NOT ESP_PLATFORM)
         endif()
         target_link_libraries(fido_otp_container_test PRIVATE mbedtls)
         add_test(NAME fido_otp_container_test COMMAND fido_otp_container_test)
+
+        add_executable(fido_phy_option_test
+            ${CMAKE_CURRENT_LIST_DIR}/pico-keys-sdk/src/fs/phy.c
+            ${CMAKE_CURRENT_LIST_DIR}/tests/fido_phy_option_test.c
+        )
+        target_include_directories(fido_phy_option_test PRIVATE ${INCLUDES})
+        if(MSVC)
+            target_compile_options(fido_phy_option_test PRIVATE /UENABLE_EMULATION /W4 /WX)
+        else()
+            target_compile_options(fido_phy_option_test PRIVATE -UENABLE_EMULATION -Wall -Wextra -Werror)
+        endif()
+        add_test(NAME fido_phy_option_test COMMAND fido_phy_option_test)
     else()
         target_link_libraries(
             pico_fido
