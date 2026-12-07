@@ -315,17 +315,6 @@ if(NOT ESP_PLATFORM)
         target_link_libraries(fido_otp_container_test PRIVATE mbedtls)
         add_test(NAME fido_otp_container_test COMMAND fido_otp_container_test)
 
-        add_executable(fido_phy_option_test
-            ${CMAKE_CURRENT_LIST_DIR}/pico-keys-sdk/src/fs/phy.c
-            ${CMAKE_CURRENT_LIST_DIR}/tests/fido_phy_option_test.c
-        )
-        target_include_directories(fido_phy_option_test PRIVATE ${INCLUDES})
-        if(MSVC)
-            target_compile_options(fido_phy_option_test PRIVATE /UENABLE_EMULATION /W4 /WX)
-        else()
-            target_compile_options(fido_phy_option_test PRIVATE -UENABLE_EMULATION -Wall -Wextra -Werror)
-        endif()
-        add_test(NAME fido_phy_option_test COMMAND fido_phy_option_test)
     else()
         target_link_libraries(
             pico_fido

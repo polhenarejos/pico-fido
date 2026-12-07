@@ -19,6 +19,7 @@ from fido2.ctap2 import Ctap2, CredentialManagement
 from fido2.ctap2.pin import ClientPin, PinProtocolV2
 from fido2.hid import CTAPHID
 from pico_vault_enroller.crypto import _hpke_auth_decrypt, _hpke_auth_encrypt
+from utils import send_apdu
 
 
 VAULT_MAGIC = b"PKV1"
@@ -42,6 +43,12 @@ VAULT_ENROLLMENT_PROTOCOL = 2
 VAULT_EXPORT = 0x04
 VAULT_IMPORT = 0x05
 VAULT_UNENROLL = 0x06
+CTAP1_ERR_INVALID_CMD = 0x01
+RESCUE_AID = bytes([0xA0, 0x58, 0x3F, 0xC1, 0x9B, 0x7E, 0x4F, 0x21])
+RESCUE_INS_WRITE = 0x1C
+RESCUE_INS_READ = 0x1E
+PHY_OPTS = 0x06
+PHY_OPT_VAULT = 0x10
 
 
 def _vault_id(kvault):
@@ -143,8 +150,74 @@ def _vendor_call(device, subcommand, params=None, pin=None):
     return response[0], cbor.decode(response[1:]) if len(response) > 1 else {}
 
 
+def _rescue_select(card):
+    return bytes(send_apdu(card, 0xA4, 0x04, 0x00, list(RESCUE_AID)))
+
+
+def _read_phy_config(card):
+    _rescue_select(card)
+    return bytes(send_apdu(card, RESCUE_INS_READ, 0x01, 0x00))
+
+
+def _write_phy_config(card, data):
+    _rescue_select(card)
+    send_apdu(card, RESCUE_INS_WRITE, 0x01, 0x00, list(data))
+
+
+def _phy_options(data):
+    options = 0
+    offset = 0
+    while offset < len(data):
+        if len(data) - offset < 2:
+            raise ValueError("truncated PHY TLV header")
+        tag, length = data[offset:offset + 2]
+        offset += 2
+        end = offset + length
+        if end > len(data):
+            raise ValueError("truncated PHY TLV value")
+        if tag == PHY_OPTS:
+            if length != 2:
+                raise ValueError("invalid PHY_OPTS length")
+            options = int.from_bytes(data[offset:end], "big")
+        offset = end
+    return options
+
+
+def _with_phy_options(data, options):
+    output = bytearray()
+    offset = 0
+    found = False
+    while offset < len(data):
+        if len(data) - offset < 2:
+            raise ValueError("truncated PHY TLV header")
+        tag, length = data[offset:offset + 2]
+        end = offset + 2 + length
+        if end > len(data):
+            raise ValueError("truncated PHY TLV value")
+        value = data[offset + 2:end]
+        if tag == PHY_OPTS:
+            value = options.to_bytes(2, "big")
+            found = True
+        output.extend((tag, len(value)))
+        output.extend(value)
+        offset = end
+    if not found:
+        output.extend((PHY_OPTS, 2))
+        output.extend(options.to_bytes(2, "big"))
+    return bytes(output)
+
+
+def _is_emulation(device):
+    return getattr(getattr(device.dev, "descriptor", None), "serial_number", None) == "AAAAAA"
+
+
 def _live_device(request):
-    return request.getfixturevalue("device")
+    device = request.getfixturevalue("device")
+    if not _is_emulation(device):
+        code, _ = _vendor_call(device, VAULT_STATUS)
+        if code == CTAP1_ERR_INVALID_CMD:
+            pytest.skip("Pico Vault is disabled by the PHY option")
+    return device
 
 
 def _live_pin(device):
@@ -322,6 +395,74 @@ def test_blob_serial_length_is_bounded():
 def test_blob_algorithm_is_bounded():
     with pytest.raises(ValueError):
         _export_blob(bytes(32), b"credential-id", 0)
+
+
+def test_phy_option_update_preserves_other_configuration():
+    original = bytes([0x09, 3, 0x41, 0x42, 0x43, PHY_OPTS, 2, 0, 8, 0x0B, 1, 1])
+    updated = _with_phy_options(original, PHY_OPT_VAULT | 8)
+
+    assert _phy_options(updated) == PHY_OPT_VAULT | 8
+    assert updated[:5] == original[:5]
+    assert updated[9:] == original[9:]
+
+
+@pytest.mark.vault_live
+def test_live_vault_phy_option_controls_commands(request):
+    device = request.getfixturevalue("device")
+    if _is_emulation(device):
+        pytest.skip("PHY configuration is unavailable when ENABLE_EMULATION is set")
+    if os.environ.get("PICO_FIDO_VAULT_PHY_TESTS") != "1":
+        pytest.skip("set PICO_FIDO_VAULT_PHY_TESTS=1 for the designated disposable device")
+    expected_serial = os.environ.get("PICO_FIDO_VAULT_PHY_TEST_SERIAL", "").upper()
+    device_serial = getattr(getattr(device.dev, "descriptor", None), "serial_number", "").upper()
+    if not expected_serial or device_serial != expected_serial:
+        pytest.skip("PICO_FIDO_VAULT_PHY_TEST_SERIAL must match the connected disposable device")
+    card = request.getfixturevalue("ccid_card")
+    if card is None:
+        pytest.fail("target CCID interface is unavailable")
+
+    rescue_info = _rescue_select(card)
+    rescue_serial = rescue_info[4:-4].hex().upper() if len(rescue_info) >= 12 else ""
+    if rescue_serial != expected_serial:
+        pytest.skip("CCID Rescue serial does not match the explicitly selected FIDO device")
+
+    original_config = _read_phy_config(card)
+    original_options = _phy_options(original_config)
+    current_config = original_config
+    try:
+        initial_code, _ = _vendor_call(device, VAULT_STATUS)
+        if original_options & PHY_OPT_VAULT:
+            assert initial_code == 0
+            disabled_config = _with_phy_options(original_config, original_options & ~PHY_OPT_VAULT)
+            current_config = disabled_config
+            print("Press the target device button to confirm the PHY write.")
+            _write_phy_config(card, disabled_config)
+        else:
+            assert initial_code == CTAP1_ERR_INVALID_CMD
+
+        code, _ = _vendor_call(device, VAULT_STATUS)
+        assert code == CTAP1_ERR_INVALID_CMD
+
+        enabled_config = _with_phy_options(current_config, original_options | PHY_OPT_VAULT)
+        current_config = enabled_config
+        print("Press the target device button to confirm the PHY write.")
+        _write_phy_config(card, enabled_config)
+        assert _phy_options(_read_phy_config(card)) & PHY_OPT_VAULT
+        code, status = _vendor_call(device, VAULT_STATUS)
+        assert code == 0
+        assert status.get(6) == VAULT_ENROLLMENT_PROTOCOL
+
+        disabled_config = _with_phy_options(enabled_config, original_options & ~PHY_OPT_VAULT)
+        current_config = disabled_config
+        print("Press the target device button to confirm the PHY write.")
+        _write_phy_config(card, disabled_config)
+        assert not _phy_options(_read_phy_config(card)) & PHY_OPT_VAULT
+        code, _ = _vendor_call(device, VAULT_STATUS)
+        assert code == CTAP1_ERR_INVALID_CMD
+    finally:
+        if current_config != original_config:
+            print("Press the target device button to restore the original PHY config.")
+            _write_phy_config(card, original_config)
 
 
 def test_live_vault_status_contract(request):
