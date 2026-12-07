@@ -398,6 +398,43 @@ def test_set_code_revokes_otp_pin(reset_oath):
         )
     assert [e.value.sw1, e.value.sw2] == [0x69, 0x85]
 
+def test_invalid_validate_does_not_authorize_set_code_or_clear_otp_pin(reset_oath):
+    pin = list(b"123456")
+    send_apdu(reset_oath, INS_SET_PIN, p1=0, p2=0, data=[TAG_PASSWORD, len(pin)] + pin)
+
+    aid = [0xa0, 0x00, 0x00, 0x05, 0x27, 0x21, 0x01]
+    send_apdu(reset_oath, 0xA4, 0x04, 0x00, aid)
+
+    key = list(b"synthetic-access-code")
+    challenge = list(b"12345678")
+    response = list(hmac.digest(bytes(key), bytes(challenge), "sha1"))
+    code_data = (
+        [TAG_KEY, len(key) + 1, ALG_SHA1 | TYPE_TOTP] + key +
+        [TAG_CHALLENGE, len(challenge)] + challenge +
+        [TAG_RESPONSE, len(response)] + response
+    )
+
+    with pytest.raises(APDUResponse) as error:
+        send_apdu(reset_oath, INS_SET_CODE, p1=0, p2=0, data=code_data)
+    assert [error.value.sw1, error.value.sw2] == [0x69, 0x82]
+
+    invalid_validate = [TAG_CHALLENGE, len(challenge)] + challenge + [TAG_RESPONSE, 20] + [0] * 20
+    with pytest.raises(APDUResponse) as error:
+        send_apdu(reset_oath, INS_VALIDATE, p1=0, p2=0, data=invalid_validate)
+    assert [error.value.sw1, error.value.sw2] == [0x69, 0x84]
+
+    with pytest.raises(APDUResponse) as error:
+        send_apdu(reset_oath, INS_SET_CODE, p1=0, p2=0, data=code_data)
+    assert [error.value.sw1, error.value.sw2] == [0x69, 0x82]
+
+    send_apdu(reset_oath, INS_VERIFY_PIN, p1=0, p2=0, data=[TAG_PASSWORD, len(pin)] + pin)
+    send_apdu(reset_oath, INS_SET_CODE, p1=0, p2=0, data=code_data)
+
+    reset_oath.connection.reconnect()
+    with pytest.raises(APDUResponse) as error:
+        send_apdu(reset_oath, INS_VERIFY_PIN, p1=0, p2=0, data=[TAG_PASSWORD, len(pin)] + pin)
+    assert [error.value.sw1, error.value.sw2] == [0x69, 0x85]
+
 def test_bothoath(reset_oath):
     digits = 6
     tname = list(bytes(b'totp'))

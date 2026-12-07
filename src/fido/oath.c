@@ -1018,7 +1018,6 @@ static int cmd_validate(void) {
     }
     file_t *ef = file_search(EF_OATH_CODE);
     if (file_has_data(ef) == false) {
-        validated = true;
         return SW_DATA_INVALID();
     }
     uint8_t *plain_key = NULL;
