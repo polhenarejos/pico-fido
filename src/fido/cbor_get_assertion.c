@@ -783,12 +783,9 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
 #ifdef ENABLE_PQC
         is_mldsa = fido_is_mldsa_alg((int)selcred->alg);
         if (is_mldsa) {
-            if (selcred->privateKey.present) {
-                ret = CTAP2_ERR_UNSUPPORTED_ALGORITHM;
-            }
-            else {
-                ret = fido_mldsa_keypair((int)selcred->alg, key_seed, key_seed_len, &mldsa_keypair);
-            }
+            const uint8_t *mldsa_key_seed = selcred->privateKey.present ? selcred->privateKey.data : key_seed;
+            size_t mldsa_key_seed_len = selcred->privateKey.present ? selcred->privateKey.len : key_seed_len;
+            ret = fido_mldsa_keypair((int)selcred->alg, mldsa_key_seed, mldsa_key_seed_len, &mldsa_keypair);
             if (ret == 0) {
                 sig_capacity = fido_mldsa_signature_size((int)selcred->alg);
                 mldsa_sig_capacity = sig_capacity;

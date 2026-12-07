@@ -67,8 +67,8 @@ option(DISABLE_PICO_VAULT "Disable Pico Vault support" OFF)
 configure_bool_option(
     DISABLE_PICO_VAULT
     DISABLE_PICO_VAULT
-    "Pico Vault: \t\t disabled"
-    "Pico Vault: \t\t enabled"
+    "Pico Vault: \t\t\t disabled"
+    "Pico Vault: \t\t\t enabled"
 )
 
 if(FORBID_DISABLE_AUV)

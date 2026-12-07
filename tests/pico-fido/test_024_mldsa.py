@@ -82,6 +82,7 @@ def mldsa44_credential(device):
 
 def test_get_info_advertises_all_mldsa_modes(info):
     advertised = _advertised_mldsa_algorithms(info)
+    preferred_algorithms = [item["alg"] for item in info.algorithms[:len(MLDSA_SIZES)]]
     advertised_entries = [
         item["alg"]
         for item in info.algorithms
@@ -89,6 +90,7 @@ def test_get_info_advertises_all_mldsa_modes(info):
     ]
     assert advertised == set(MLDSA_SIZES)
     assert len(advertised_entries) == len(MLDSA_SIZES)
+    assert preferred_algorithms == list(MLDSA_SIZES)
 
 
 @pytest.mark.parametrize("algorithm", sorted(MLDSA_SIZES))
