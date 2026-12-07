@@ -82,7 +82,13 @@ def mldsa44_credential(device):
 
 def test_get_info_advertises_all_mldsa_modes(info):
     advertised = _advertised_mldsa_algorithms(info)
+    advertised_entries = [
+        item["alg"]
+        for item in info.algorithms
+        if item.get("type") == "public-key" and item.get("alg") in MLDSA_SIZES
+    ]
     assert advertised == set(MLDSA_SIZES)
+    assert len(advertised_entries) == len(MLDSA_SIZES)
 
 
 @pytest.mark.parametrize("algorithm", sorted(MLDSA_SIZES))
@@ -136,6 +142,44 @@ def test_mldsa_algorithm_selection_skips_unsupported_entries(device):
 
 
 @pytest.mark.parametrize(
+    ("key_params", "selected_algorithm"),
+    [
+        ([{"type": "public-key", "alg": -49}, {"type": "public-key", "alg": -48}], -49),
+        ([{"type": "public-key", "alg": -48}, {"type": "public-key", "alg": -49}], -48),
+    ],
+)
+def test_mldsa_make_credential_uses_first_supported_algorithm(device, key_params, selected_algorithm):
+    ctap = device.client()._backend.ctap2
+    response = ctap.send_cbor(
+        Ctap2.CMD.MAKE_CREDENTIAL,
+        _make_credential_request("mldsa-preference.example.com", key_params),
+    )
+
+    assert response[3]["alg"] == selected_algorithm
+    _, cose_key = _credential_id_and_cose_key(response[2])
+    assert cose_key[3] == selected_algorithm
+
+
+@pytest.mark.parametrize(
+    ("parameter_count", "expected_error"),
+    [
+        (16, CtapError.ERR.UNSUPPORTED_ALGORITHM),
+        (17, CtapError.ERR.LIMIT_EXCEEDED),
+    ],
+)
+def test_mldsa_make_credential_enforces_parameter_list_limit(device, parameter_count, expected_error):
+    key_params = [{"type": "public-key", "alg": -1000 - index} for index in range(parameter_count)]
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(
+            Ctap2.CMD.MAKE_CREDENTIAL,
+            _make_credential_request("mldsa-parameter-limit.example.com", key_params),
+        )
+
+    assert error.value.code == expected_error
+
+
+@pytest.mark.parametrize(
     ("key_params", "expected_error"),
     [
         ([], CtapError.ERR.UNSUPPORTED_ALGORITHM),
@@ -153,6 +197,65 @@ def test_mldsa_make_credential_rejects_invalid_algorithm_parameters(device, key_
         )
 
     assert error.value.code == expected_error
+
+
+@pytest.mark.parametrize(
+    ("key_params", "expected_error"),
+    [
+        ([{"alg": -48}], CtapError.ERR.INVALID_CBOR),
+        ([{"type": "public-key"}], CtapError.ERR.INVALID_CBOR),
+        ([{"type": 7, "alg": -48}], CtapError.ERR.CBOR_UNEXPECTED_TYPE),
+    ],
+)
+def test_mldsa_make_credential_rejects_malformed_parameter_entries(device, key_params, expected_error):
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(
+            Ctap2.CMD.MAKE_CREDENTIAL,
+            _make_credential_request("mldsa-malformed-parameters.example.com", key_params),
+        )
+
+    assert error.value.code == expected_error
+
+
+def test_mldsa_make_credential_requires_parameter_list(device):
+    request = _make_credential_request(
+        "mldsa-missing-parameters.example.com",
+        [{"type": "public-key", "alg": -48}],
+    )
+    del request[4]
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(Ctap2.CMD.MAKE_CREDENTIAL, request)
+
+    assert error.value.code == CtapError.ERR.MISSING_PARAMETER
+
+
+def test_mldsa_make_credential_rejects_non_array_parameter_list(device):
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(
+            Ctap2.CMD.MAKE_CREDENTIAL,
+            _make_credential_request(
+                "mldsa-non-array-parameters.example.com",
+                {"type": "public-key", "alg": -48},
+            ),
+        )
+
+    assert error.value.code == CtapError.ERR.CBOR_UNEXPECTED_TYPE
+
+
+def test_mldsa_make_credential_rejects_non_byte_string_client_data_hash(device):
+    request = _make_credential_request(
+        "mldsa-non-bytes-hash.example.com",
+        [{"type": "public-key", "alg": -48}],
+    )
+    request[1] = "0" * 32
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(Ctap2.CMD.MAKE_CREDENTIAL, request)
+
+    assert error.value.code == CtapError.ERR.CBOR_UNEXPECTED_TYPE
 
 
 @pytest.mark.parametrize("client_data_hash", [b"", b"\x00" * 31, b"\x00" * 33])
@@ -203,6 +306,65 @@ def test_mldsa_get_assertion_rejects_corrupted_credential_id(device, mldsa44_cre
         )
 
     assert error.value.code == CtapError.ERR.NO_CREDENTIALS
+
+
+@pytest.mark.parametrize("client_data_hash", [b"", b"\x00" * 31, b"\x00" * 33])
+def test_mldsa_get_assertion_rejects_invalid_client_data_hash(device, mldsa44_credential, client_data_hash):
+    rp_id, credential_id = mldsa44_credential
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(
+            Ctap2.CMD.GET_ASSERTION,
+            {
+                1: rp_id,
+                2: client_data_hash,
+                3: [{"type": "public-key", "id": credential_id}],
+            },
+        )
+
+    assert error.value.code == CtapError.ERR.INVALID_LENGTH
+
+
+def test_mldsa_get_assertion_rejects_non_byte_string_client_data_hash(device, mldsa44_credential):
+    rp_id, _ = mldsa44_credential
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(Ctap2.CMD.GET_ASSERTION, {1: rp_id, 2: "0" * 32})
+
+    assert error.value.code == CtapError.ERR.CBOR_UNEXPECTED_TYPE
+
+
+def test_mldsa_get_assertion_requires_client_data_hash(device, mldsa44_credential):
+    rp_id, _ = mldsa44_credential
+    ctap = device.client()._backend.ctap2
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(Ctap2.CMD.GET_ASSERTION, {1: rp_id})
+
+    assert error.value.code == CtapError.ERR.MISSING_PARAMETER
+
+
+def test_mldsa_get_assertion_enforces_allow_list_limit(device, mldsa44_credential):
+    rp_id, credential_id = mldsa44_credential
+    ctap = device.client()._backend.ctap2
+    allowed = [{"type": "public-key", "id": credential_id}]
+    allowed.extend({"type": "public-key", "id": bytes([index])} for index in range(15))
+    response = ctap.send_cbor(
+        Ctap2.CMD.GET_ASSERTION,
+        {1: rp_id, 2: os.urandom(32), 3: allowed},
+    )
+    assert response[1]["id"] == credential_id
+
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(
+            Ctap2.CMD.GET_ASSERTION,
+            {
+                1: "mldsa-allow-list-limit.example.com",
+                2: os.urandom(32),
+                3: [{"type": "public-key", "id": bytes([index])} for index in range(17)],
+            },
+        )
+
+    assert error.value.code == CtapError.ERR.LIMIT_EXCEEDED
 
 
 def test_mldsa87_discoverable_credential_can_be_asserted(device):
