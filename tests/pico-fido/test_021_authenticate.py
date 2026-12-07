@@ -19,7 +19,7 @@
 
 
 from fido2.client import CtapError
-from fido2.cose import ES256, ES384, ES512, EdDSA
+from fido2.cose import ES256, ES384, ES512, Ed448, EdDSA
 from fido2.hid import CTAPHID
 from utils import verify, ES256K
 import pytest
@@ -50,15 +50,34 @@ def test_empty_allowList(device):
     assert e.value.code == CtapError.ERR.NO_CREDENTIALS
 
 @pytest.mark.parametrize(
-    "alg", [ES256.ALGORITHM, ES384.ALGORITHM, ES512.ALGORITHM, ES256K.ALGORITHM, EdDSA.ALGORITHM]
+    "alg,rk", [
+        (ES256.ALGORITHM, False),
+        (ES384.ALGORITHM, False),
+        (ES512.ALGORITHM, False),
+        (ES256K.ALGORITHM, False),
+        (EdDSA.ALGORITHM, False),
+        (EdDSA.ALGORITHM, True),
+    ],
 )
-def test_algorithms(device, info, alg):
+def test_algorithms(device, info, alg, rk):
     if ({'alg': alg, 'type': 'public-key'} in info.algorithms):
-        MCRes = device.doMC(key_params=[{"alg": alg, "type": "public-key"}])
+        MCRes = device.doMC(key_params=[{"alg": alg, "type": "public-key"}], rk=rk)
         res = device.GA(allow_list=[
             {"id": MCRes['res'].attestation_object.auth_data.credential_data.credential_id, "type": "public-key"}
         ])
         verify(MCRes['res'].attestation_object, res['res'], res['req']['client_data_hash'])
+
+def test_ed448_resident_assertion(device, info):
+    if not any(alg["alg"] == EdDSA.ALGORITHM for alg in info.algorithms):
+        pytest.skip("EdDSA build required")
+
+    rp = {"id": "ed448.example.com", "name": "Ed448 test"}
+    mc = device.doMC(rp=rp, key_params=[{"alg": Ed448.ALGORITHM, "type": "public-key"}], rk=True)["res"].attestation_object
+    credential = mc.auth_data.credential_data
+    res = device.GA(rp_id=rp["id"], allow_list=[{"id": credential.credential_id, "type": "public-key"}])
+    assert credential.public_key[3] == Ed448.ALGORITHM
+    verify(mc, res["res"], res["req"]["client_data_hash"])
+
 
 def test_get_assertion_allow_list_filtering_and_buffering(device):
     """ Check that authenticator filters and stores items in allow list correctly """

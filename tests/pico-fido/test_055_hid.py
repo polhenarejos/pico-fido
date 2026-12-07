@@ -139,24 +139,24 @@ class TestHID(object):
         device.send_raw("\x01")
         device.send_data(CTAPHID.INIT, "\x11\x22\x33\x44\x55\x66\x77\x88")
 
-    def test_ping_abort_from_different_cid(self, device, check_timeouts=False):
-        oldcid = device.dev._channel_id
-        newcid = int.from_bytes(b"\x11\x22\x33\x44", 'big')
-        device.send_raw("\x81\x10\x00")
-        device.send_raw("\x00")
-        device.send_raw("\x01")
-        device.dev._channel_id = newcid
-        device.send_raw(
-            "\x86\x00\x08\x11\x22\x33\x44\x55\x66\x77\x88"
-        )  # init from different cid
-        print("wait for init response")
-        cmd, r = device.recv_raw()  # init response
-        assert cmd == 0x86
-        device.dev._channel_id = oldcid
-        if check_timeouts:
-            # print('wait for timeout')
-            cmd, r = device.recv_raw()  # timeout response
-            assert cmd == 0xBF
+    def test_init_preserves_ping_on_another_channel(self, device):
+        cid = device.cid().to_bytes(4, 'big')
+        ping_data = bytes(range(58))
+        nonce = os.urandom(8)
+
+        device.send_raw(b"\x81\x00\x3a" + ping_data[:57])
+        device.send_raw(b"\x86\x00\x08" + nonce, cid=b"\xff" * 4)
+        reply = device.dev._connection.read_packet()
+        assert reply[:7] == b"\xff\xff\xff\xff\x86\x00\x11"
+        assert reply[7:15] == nonce
+        other_cid = reply[15:19]
+        assert other_cid != cid
+
+        device.send_raw(b"\x00" + ping_data[57:])
+        reply = device.dev._connection.read_packet()
+        assert reply == cid + b"\x81\x00\x3a" + ping_data[:57]
+        reply = device.dev._connection.read_packet()
+        assert reply[:6] == cid + b"\x00" + ping_data[57:]
 
     def test_timeout(self, device):
         device.send_data(CTAPHID.INIT, "\x11\x22\x33\x44\x55\x66\x77\x88")
@@ -188,18 +188,13 @@ class TestHID(object):
                 cmd, r = device.recv_raw()  # timeout response
 
     def test_check_busy(self, device):
-        t1 = time.time() * 1000
-        device.send_data(CTAPHID.INIT, "\x11\x22\x33\x44\x55\x66\x77\x88")
-        #oldcid = device.cid().to_bytes(4, 'big')
-        newcid = b"\x11\x22\x33\x44"
-        device.send_raw("\x81\x04\x00")
-        device.set_cid(newcid)
-        device.send_raw("\x81\x04\x00")
-        cmd, r = device.recv_raw()  # busy response
-        #t2 = time.time() * 1000
-        #assert t2 - t1 < 100
+        cid = device.cid().to_bytes(4, 'big')
+        device.send_raw(b"\x81\x04\x00")
+        device.send_raw(b"\x81\x04\x00", cid=b"\x11\x22\x33\x44")
+        cmd, reply = device.recv_raw()
         assert cmd == 0xBF
-        assert r[0] == CtapError.ERR.CHANNEL_BUSY
+        assert reply[0] == CtapError.ERR.CHANNEL_BUSY
+        assert device.send_data(CTAPHID.INIT, os.urandom(8))[8:12] == cid
 
     def test_check_busy_interleaved(self, device):
         cid1 = b"\x11\x22\x33\x44"

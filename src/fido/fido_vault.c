@@ -198,7 +198,7 @@ int vault_export_blob(const uint8_t *requested_id, size_t requested_id_len, uint
         }
     }
     else {
-        ret = fido_load_key((int)credential.curve, key_seed, &credential_key);
+        ret = fido_load_key((int)credential.curve, key_seed, true, &credential_key);
         if (ret != 0) {
             log_errstr("vault export: credential key derivation failed ret=%d curve=%d", ret, credential.curve);
         }

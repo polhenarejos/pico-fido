@@ -134,7 +134,7 @@ mbedtls_ecp_group_id fido_curve_to_mbedtls(int curve) {
     else if (curve == FIDO2_CURVE_X448) {
         return MBEDTLS_ECP_DP_CURVE448;
     }
-#ifdef MBEDTLS_EDDSA_C
+#ifdef ENABLE_EDDSA
     else if (curve == FIDO2_CURVE_ED25519) {
         return MBEDTLS_ECP_DP_ED25519;
     }
@@ -172,7 +172,7 @@ int mbedtls_curve_to_fido(mbedtls_ecp_group_id id) {
     else if (id == MBEDTLS_ECP_DP_CURVE448) {
         return FIDO2_CURVE_X448;
     }
-#ifdef MBEDTLS_EDDSA_C
+#ifdef ENABLE_EDDSA
     else if (id == MBEDTLS_ECP_DP_ED25519) {
         return FIDO2_CURVE_ED25519;
     }
@@ -183,7 +183,7 @@ int mbedtls_curve_to_fido(mbedtls_ecp_group_id id) {
     return 0;
 }
 
-int fido_load_key(int curve, const uint8_t *cred_id, mbedtls_ecp_keypair *key) {
+int fido_load_key(int curve, const uint8_t *cred_id, bool calc_public, mbedtls_ecp_keypair *key) {
     mbedtls_ecp_group_id mbedtls_curve = fido_curve_to_mbedtls(curve);
     if (mbedtls_curve == MBEDTLS_ECP_DP_NONE) {
         return CTAP2_ERR_UNSUPPORTED_ALGORITHM;
@@ -198,7 +198,7 @@ int fido_load_key(int curve, const uint8_t *cred_id, mbedtls_ecp_keypair *key) {
         part |= 0x80000000u;
         memcpy(key_path + i * sizeof(uint32_t), &part, sizeof(part));
     }
-    return derive_key(NULL, false, key_path, mbedtls_curve, key);
+    return derive_key(NULL, false, key_path, mbedtls_curve, calc_public, key);
 }
 
 static int x509_create_cert(mbedtls_ecdsa_context *ecdsa, uint8_t *buffer, size_t buffer_size) {
@@ -307,7 +307,7 @@ int verify_key(const uint8_t *appId, const uint8_t *keyHandle, mbedtls_ecp_keypa
     if (key == NULL) {
         mbedtls_ecdsa_init(&ctx);
         key = &ctx;
-        if (derive_key(appId, false, (uint8_t *) keyHandle, MBEDTLS_ECP_DP_SECP256R1, &ctx) != 0) {
+        if (derive_key(appId, false, (uint8_t *) keyHandle, MBEDTLS_ECP_DP_SECP256R1, true, &ctx) != 0) {
             mbedtls_ecdsa_free(&ctx);
             return -3;
         }
@@ -354,7 +354,7 @@ static int ec_reduce_scalar(const mbedtls_ecp_group *grp, uint8_t *buf, size_t l
     return ret;
 }
 
-int derive_key(const uint8_t *app_id, bool new_key, uint8_t *key_handle, int curve, mbedtls_ecp_keypair *key) {
+int derive_key(const uint8_t *app_id, bool new_key, uint8_t *key_handle, int curve, bool calc_public, mbedtls_ecp_keypair *key) {
     uint8_t outk[67] = { 0 }; //SECP521R1 key is 66 bytes length
     int r = 0;
     memset(outk, 0, sizeof(outk));
@@ -406,7 +406,7 @@ int derive_key(const uint8_t *app_id, bool new_key, uint8_t *key_handle, int cur
         }
         r = mbedtls_ecp_read_key(curve, key, outk, klen);
         mbedtls_platform_zeroize(outk, sizeof(outk));
-        if (r != 0) {
+        if (r != 0 || !calc_public) {
             return r;
         }
         return mbedtls_ecp_keypair_calc_public(key, random_fill_iterator, NULL);

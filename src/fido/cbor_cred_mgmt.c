@@ -344,7 +344,7 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
         }
         mbedtls_ecp_keypair key;
         mbedtls_ecp_keypair_init(&key);
-        if (!use_cached_public_key && fido_load_key((int)cred.curve, key_seed, &key) != 0) {
+        if (!use_cached_public_key && fido_load_key((int)cred.curve, key_seed, true, &key) != 0) {
             credential_free(&cred);
             mbedtls_ecp_keypair_free(&key);
             CBOR_ERROR(CTAP2_ERR_NOT_ALLOWED);

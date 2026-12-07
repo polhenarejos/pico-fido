@@ -23,7 +23,7 @@
 #endif
 
 #include "mbedtls/ecdsa.h"
-#ifdef MBEDTLS_EDDSA_C
+#ifdef ENABLE_EDDSA
 #include "mbedtls/eddsa.h"
 #endif
 #include "hid/ctap_hid.h"
@@ -36,7 +36,7 @@
 #define KEY_HANDLE_LEN (KEY_PATH_LEN + SHA256_DIGEST_LENGTH)
 
 extern int scan_files_fido(void);
-extern int derive_key(const uint8_t *app_id, bool new_key, uint8_t *key_handle, int, mbedtls_ecp_keypair *key);
+extern int derive_key(const uint8_t *app_id, bool new_key, uint8_t *key_handle, int curve, bool calc_public, mbedtls_ecp_keypair *key);
 extern int verify_key(const uint8_t *appId, const uint8_t *keyHandle, mbedtls_ecp_keypair *);
 extern int wait_button_pressed(void);
 extern int wait_button_pressed_timeout(uint32_t timeout_seconds);
@@ -45,7 +45,7 @@ extern void init_otp(void);
 extern void scan_all(void);
 extern mbedtls_ecp_group_id fido_curve_to_mbedtls(int curve);
 extern int mbedtls_curve_to_fido(mbedtls_ecp_group_id id);
-extern int fido_load_key(int curve, const uint8_t *cred_id, mbedtls_ecp_keypair *key);
+extern int fido_load_key(int curve, const uint8_t *cred_id, bool calc_public, mbedtls_ecp_keypair *key);
 extern int load_keydev(uint8_t key[32]);
 extern int encrypt(uint8_t protocol, const uint8_t *key, const uint8_t *in, uint16_t in_len, uint8_t *out);
 extern int decrypt(uint8_t protocol, const uint8_t *key, const uint8_t *in, uint16_t in_len, uint8_t *out);

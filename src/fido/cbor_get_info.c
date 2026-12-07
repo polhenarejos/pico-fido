@@ -173,7 +173,7 @@ int cbor_get_info(void) {
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x0A));
 
     uint8_t curves = 3;
-#ifdef MBEDTLS_EDDSA_C
+#ifdef ENABLE_EDDSA
     curves++;
 #endif
 #ifndef ENABLE_EMULATION
@@ -185,7 +185,7 @@ int cbor_get_info(void) {
 #endif
     CBOR_CHECK(cbor_encoder_create_array(&mapEncoder, &arrayEncoder, curves));
     CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES256, &arrayEncoder, &mapEncoder2));
-#ifdef MBEDTLS_EDDSA_C
+#ifdef ENABLE_EDDSA
     CBOR_CHECK(COSE_public_key(FIDO2_ALG_EDDSA, &arrayEncoder, &mapEncoder2));
 #endif
     CBOR_CHECK(COSE_public_key(FIDO2_ALG_ES384, &arrayEncoder, &mapEncoder2));

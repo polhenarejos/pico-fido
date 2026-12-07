@@ -73,10 +73,10 @@ int cmd_authenticate(void) {
             return SW_SECURITY_STATUS_NOT_SATISFIED();
         }
         credential_free(&cred);
-        ret = fido_load_key(FIDO2_CURVE_P256, req->keyHandle, &key);
+        ret = fido_load_key(FIDO2_CURVE_P256, req->keyHandle, true, &key);
     }
     else {
-        ret = derive_key(req->appId, false, req->keyHandle, MBEDTLS_ECP_DP_SECP256R1, &key);
+        ret = derive_key(req->appId, false, req->keyHandle, MBEDTLS_ECP_DP_SECP256R1, true, &key);
         if (verify_key(req->appId, req->keyHandle, &key) != 0) {
             mbedtls_ecp_keypair_free(&key);
             free(tmp_kh);
