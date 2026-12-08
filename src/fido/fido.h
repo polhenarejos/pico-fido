@@ -31,8 +31,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-static inline bool fido_curve_enabled_by_mask(uint32_t enabled_curves, bool enabled_curves_present, uint32_t curve, bool default_enabled) {
-    return enabled_curves_present ? (enabled_curves & curve) != 0 : default_enabled;
+static inline bool fido_curve_enabled_by_mask(uint32_t enabled_curves, bool enabled_curves_present, uint32_t curve) {
+    return enabled_curves_present ? (enabled_curves & curve) != 0 : true;
 }
 
 #define CTAP_PUBKEY_LEN (65)
@@ -52,7 +52,7 @@ extern void init_otp(void);
 extern void scan_all(void);
 extern mbedtls_ecp_group_id fido_curve_to_mbedtls(int curve);
 extern int mbedtls_curve_to_fido(mbedtls_ecp_group_id id);
-extern bool fido_curve_is_enabled(uint32_t curve, bool default_enabled);
+extern bool fido_curve_is_enabled(uint32_t curve);
 extern int fido_load_key(int curve, const uint8_t *cred_id, mbedtls_ecp_keypair *key);
 extern bool fido_is_mldsa_alg(int alg);
 extern bool fido_mldsa_alg_is_enabled(int alg);

@@ -362,48 +362,48 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
             continue;
         }
 #endif
-        if ((pubKeyCredParams[i].alg == FIDO2_ALG_ES256 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP256) && fido_curve_is_enabled(PHY_CURVE_SECP256R1, true)) {
+        if ((pubKeyCredParams[i].alg == FIDO2_ALG_ES256 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP256) && fido_curve_is_enabled(PHY_CURVE_SECP256R1)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_P256;
             }
         }
-        else if ((pubKeyCredParams[i].alg == FIDO2_ALG_ES384 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP384) && fido_curve_is_enabled(PHY_CURVE_SECP384R1, true)) {
+        else if ((pubKeyCredParams[i].alg == FIDO2_ALG_ES384 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP384) && fido_curve_is_enabled(PHY_CURVE_SECP384R1)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_P384;
             }
         }
-        else if ((pubKeyCredParams[i].alg == FIDO2_ALG_ES512 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP512) && fido_curve_is_enabled(PHY_CURVE_SECP521R1, true)) {
+        else if ((pubKeyCredParams[i].alg == FIDO2_ALG_ES512 || pubKeyCredParams[i].alg == FIDO2_ALG_ESP512) && fido_curve_is_enabled(PHY_CURVE_SECP521R1)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_P521;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB256 && fido_curve_is_enabled(PHY_CURVE_BP256R1, true)) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB256 && fido_curve_is_enabled(PHY_CURVE_BP256R1)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_BP256R1;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB384 && fido_curve_is_enabled(PHY_CURVE_BP384R1, true)) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB384 && fido_curve_is_enabled(PHY_CURVE_BP384R1)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_BP384R1;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB512 && fido_curve_is_enabled(PHY_CURVE_BP512R1, true)) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ESB512 && fido_curve_is_enabled(PHY_CURVE_BP512R1)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_BP512R1;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ES256K && fido_curve_is_enabled(PHY_CURVE_SECP256K1, false)) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ES256K && fido_curve_is_enabled(PHY_CURVE_SECP256K1)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_P256K1;
             }
         }
 #ifdef MBEDTLS_EDDSA_C
-        else if ((pubKeyCredParams[i].alg == FIDO2_ALG_EDDSA || pubKeyCredParams[i].alg == FIDO2_ALG_ED25519) && fido_curve_is_enabled(PHY_CURVE_ED25519, true)) {
+        else if ((pubKeyCredParams[i].alg == FIDO2_ALG_EDDSA || pubKeyCredParams[i].alg == FIDO2_ALG_ED25519) && fido_curve_is_enabled(PHY_CURVE_ED25519)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_ED25519;
             }
         }
-        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ED448 && fido_curve_is_enabled(PHY_CURVE_ED448, true)) {
+        else if (pubKeyCredParams[i].alg == FIDO2_ALG_ED448 && fido_curve_is_enabled(PHY_CURVE_ED448)) {
             if (curve <= 0) {
                 curve = FIDO2_CURVE_ED448;
             }
