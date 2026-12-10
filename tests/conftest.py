@@ -27,6 +27,10 @@ from fido2.server import Fido2Server
 from fido2.ctap import CtapError
 from fido2.webauthn import PublicKeyCredentialParameters, PublicKeyCredentialType, PublicKeyCredentialCreationOptions, PublicKeyCredentialRpEntity, PublicKeyCredentialUserEntity, AuthenticatorSelectionCriteria, UserVerificationRequirement, PublicKeyCredentialRequestOptions
 from fido2.ctap2.extensions import HmacSecretExtension, LargeBlobExtension, CredBlobExtension, CredProtectExtension, MinPinLengthExtension, CredPropsExtension, ThirdPartyPaymentExtension
+try:
+    from fido2.ctap2.extensions import PreviewSignExtension
+except ImportError:
+    PreviewSignExtension = None
 from utils import *
 from fido2.cose import ES256
 import sys
@@ -113,6 +117,8 @@ class Device():
             CredPropsExtension(),
             ThirdPartyPaymentExtension()
         ]
+        if PreviewSignExtension is not None:
+            extensions.append(PreviewSignExtension())
         self.__client = Fido2Client(self.__dev, client_data_collector=DefaultClientDataCollector(self.__origin, verify=Device.__verify_rp), user_interaction=self.__user_interaction, extensions=extensions)
 
         # Prefer UV if supported and configured
