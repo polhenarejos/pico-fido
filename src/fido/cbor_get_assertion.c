@@ -34,6 +34,10 @@
 #include "button.h"
 #endif
 #include "event.h"
+#ifdef ENABLE_PREVIEW_SIGN
+#include "arkg.h"
+#include "mbedtls/constant_time.h"
+#endif
 
 int cbor_get_assertion(const uint8_t *data, size_t len, bool next);
 extern char *rp_id, *user_name, *display_name;
@@ -238,6 +242,63 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
                 CBOR_FIELD_KEY_TEXT_VAL_BOOL(2, "credBlob", credBlob);
                 CBOR_FIELD_KEY_TEXT_VAL_BOOL(2, "largeBlobKey", extensions.largeBlobKey);
                 CBOR_FIELD_KEY_TEXT_VAL_BOOL(2, "thirdPartyPayment", extensions.thirdPartyPayment);
+#ifdef ENABLE_PREVIEW_SIGN
+                /* previewSign v4: accept only a finite-length map with:
+                 *   Key 2 = inner credential ID / signing key handle (required)
+                 *   Key 6 = tbs (to-be-signed data, required)
+                 *   Key 7 = additional_args CBOR (optional, required for ARKG) */
+                if (strcmp(_fd2, "previewSign") == 0) {
+                    CBOR_ASSERT(cbor_value_is_map(&_f2) == true);
+                    if (!cbor_value_is_length_known(&_f2)) {
+                        CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                    }
+                    extensions.previewSign = ptrue;
+                    CborValue _psf;
+                    CBOR_CHECK(cbor_value_enter_container(&_f2, &_psf));
+                    while (!cbor_value_at_end(&_psf)) {
+                        int64_t ps_key = 0;
+                        CBOR_ASSERT(cbor_value_is_integer(&_psf) == true);
+                        CBOR_CHECK(cbor_value_get_int64(&_psf, &ps_key));
+                        CBOR_CHECK(cbor_value_advance_fixed(&_psf));
+                        if (ps_key == 2) {
+                            /* Key 2 = inner credential ID */
+                            if (extensions.ps_key_handle.present) {
+                                CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                            }
+                            CBOR_ASSERT(cbor_value_is_byte_string(&_psf) == true);
+                            CBOR_CHECK(cbor_value_dup_byte_string(&_psf, &extensions.ps_key_handle.data, &extensions.ps_key_handle.len, &_psf));
+                            extensions.ps_key_handle.present = true;
+                        }
+                        else if (ps_key == 6) {
+                            /* Key 6 = tbs (to-be-signed data) */
+                            if (extensions.ps_tbs.present) {
+                                CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                            }
+                            CBOR_ASSERT(cbor_value_is_byte_string(&_psf) == true);
+                            CBOR_CHECK(cbor_value_dup_byte_string(&_psf, &extensions.ps_tbs.data, &extensions.ps_tbs.len, &_psf));
+                            extensions.ps_tbs.present = true;
+                        }
+                        else if (ps_key == 7) {
+                            /* Key 7 = additional_args (CBOR-encoded COSE_Sign_Args) */
+                            if (extensions.ps_additional_args.present) {
+                                CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                            }
+                            CBOR_ASSERT(cbor_value_is_byte_string(&_psf) == true);
+                            CBOR_CHECK(cbor_value_dup_byte_string(&_psf, &extensions.ps_additional_args.data, &extensions.ps_additional_args.len, &_psf));
+                            extensions.ps_additional_args.present = true;
+                        }
+                        else if (ps_key == 3 || ps_key == 4) {
+                            /* Registration ceremony parameters are forbidden during authentication */
+                            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+                        }
+                        else {
+                            CBOR_ERROR(CTAP2_ERR_CBOR_UNEXPECTED_TYPE);
+                        }
+                    }
+                    CBOR_CHECK(cbor_value_leave_container(&_f2, &_psf));
+                    continue;
+                }
+#endif
                 CBOR_ADVANCE(2);
             }
             CBOR_PARSE_MAP_END(_f1, 2);
@@ -369,6 +430,14 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
         if (options.up == pfalse && extensions.hmac_secret == ptrue) {
             CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
         }
+#ifdef ENABLE_PREVIEW_SIGN
+        if (extensions.previewSign == ptrue) {
+            /* v4 steps 1-2: non-empty allowList, kh (key 2), and tbs (key 6) are required */
+            if (allowList_len == 0 || !extensions.ps_key_handle.present || !extensions.ps_tbs.present) {
+                CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
+            }
+        }
+#endif
 
         if (allowList_len > 0) {
             for (size_t e = 0; e < allowList_len; e++) {
@@ -528,7 +597,63 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
                     }
                 }
             }
+#ifdef ENABLE_PREVIEW_SIGN
+            if (extensions.previewSign == ptrue && numberOfCredentials > 0) {
+                /* Match the credential whose integrity-protected keyHandle equals ps_key_handle */
+                int matched_idx = -1;
+                for (int i = 0; i < numberOfCredentials; i++) {
+                    int64_t cand_alg = creds[i].extensions.ps_algorithm;
+                    uint64_t cand_flags = creds[i].extensions.ps_flags;
+                    if (!ps_algorithm_supported(cand_alg)) {
+                        continue;
+                    }
+                    const uint8_t *cand_seed = creds[i].id.data;
+                    size_t cand_seed_len = creds[i].id.len;
+                    if (creds[i].residentId.present == true &&
+                        credential_resident_id_uses_stable_keys(creds[i].residentId.data, creds[i].residentId.len)) {
+                        cand_seed = creds[i].residentId.data;
+                        cand_seed_len = creds[i].residentId.len;
+                    }
+                    uint8_t expected_kh[PS_KEY_HANDLE_LEN] = {0};
+                    if (ps_compute_key_handle(cand_seed, cand_seed_len, rp_id_hash,
+                                              cand_alg, (uint8_t)cand_flags, expected_kh) == 0 &&
+                        extensions.ps_key_handle.len == PS_KEY_HANDLE_LEN &&
+                        mbedtls_ct_memcmp(extensions.ps_key_handle.data, expected_kh, PS_KEY_HANDLE_LEN) == 0) {
+                        mbedtls_platform_zeroize(expected_kh, sizeof(expected_kh));
+                        matched_idx = i;
+                        break;
+                    }
+                    mbedtls_platform_zeroize(expected_kh, sizeof(expected_kh));
+                }
+                if (matched_idx < 0) {
+                    CBOR_ERROR(CTAP2_ERR_INVALID_CREDENTIAL);
+                }
+                if (matched_idx > 0) {
+                    Credential chosen = creds[matched_idx];
+                    creds[matched_idx] = creds[0];
+                    creds[0] = chosen;
+                }
+                for (int i = 1; i < numberOfCredentials; i++) {
+                    credential_free(&creds[i]);
+                }
+                numberOfCredentials = 1;
+
+                /* Check UV before prompting for UP (matches CTAP 2.1 silent pre-flight & YubiKey 5.8) */
+                if ((creds[0].extensions.ps_flags & 0x04) && !(flags & FIDO2_AUT_FLAG_UV)) {
+                    CBOR_ERROR(CTAP2_ERR_PUAT_REQUIRED);
+                }
+                if (options.up == pfalse && (creds[0].extensions.ps_flags & 0x01) && !(flags & FIDO2_AUT_FLAG_UP)) {
+                    CBOR_ERROR(CTAP2_ERR_UP_REQUIRED);
+                }
+            }
+#endif
         }
+#ifdef ENABLE_PREVIEW_SIGN
+        else if (extensions.previewSign == ptrue) {
+            /* Silent discovery while credential store is locked cannot produce a previewSign signature */
+            CBOR_ERROR(file_has_data(ef_pin) ? CTAP2_ERR_PUAT_REQUIRED : CTAP2_ERR_UP_REQUIRED);
+        }
+#endif
         bool require_button = numberOfCredentials > 0 && (creds[0].require_button != NULL
             ? *creds[0].require_button
 #ifndef ENABLE_EMULATION
@@ -639,6 +764,265 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
 
     size_t ext_len = 0;
     uint8_t ext[512] = {0};
+#ifdef ENABLE_PREVIEW_SIGN
+    uint8_t ps_sig_buf[MBEDTLS_ECDSA_MAX_LEN] = {0};
+    size_t ps_sig_len = 0;
+    if (selcred && extensions.present == true && extensions.previewSign == ptrue) {
+        if (allowList_len == 0 || !extensions.ps_key_handle.present || !extensions.ps_tbs.present) {
+            CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
+        }
+
+        int64_t cred_ps_alg = selcred->extensions.ps_algorithm;
+        uint64_t cred_ps_flags = selcred->extensions.ps_flags;
+        if (!ps_algorithm_supported(cred_ps_alg)) {
+            CBOR_ERROR(CTAP2_ERR_INVALID_CREDENTIAL);
+        }
+
+        /* Verify integrity-protected signing key handle (key 2) */
+        uint8_t expected_kh[PS_KEY_HANDLE_LEN] = {0};
+        if (ps_compute_key_handle(key_seed, key_seed_len, rp_id_hash,
+                                  cred_ps_alg, (uint8_t)cred_ps_flags, expected_kh) != 0 ||
+            extensions.ps_key_handle.len != PS_KEY_HANDLE_LEN ||
+            mbedtls_ct_memcmp(extensions.ps_key_handle.data, expected_kh, PS_KEY_HANDLE_LEN) != 0) {
+            mbedtls_platform_zeroize(expected_kh, sizeof(expected_kh));
+            CBOR_ERROR(CTAP2_ERR_INVALID_CREDENTIAL);
+        }
+        mbedtls_platform_zeroize(expected_kh, sizeof(expected_kh));
+
+        /* Enforce UV before UP (matches YubiKey 5.8 & CTAP 2.1 pre-flight) */
+        if ((cred_ps_flags & 0x04) && !(flags & FIDO2_AUT_FLAG_UV)) {
+            CBOR_ERROR(CTAP2_ERR_PUAT_REQUIRED);
+        }
+        if ((cred_ps_flags & 0x01) && !(flags & FIDO2_AUT_FLAG_UP)) {
+            CBOR_ERROR(CTAP2_ERR_UP_REQUIRED);
+        }
+
+        /* Parse COSE_Sign_Args (key 7) whenever present (v4 steps 5-6) */
+        uint8_t *arkg_kh_data = NULL;
+        size_t arkg_kh_len = 0;
+        uint8_t *arkg_ctx_data = NULL;
+        size_t arkg_ctx_len = 0;
+        int64_t args_alg = 0;
+        bool args_alg_present = false;
+
+        if (extensions.ps_additional_args.present == true) {
+            if (extensions.ps_additional_args.len == 0) {
+                CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+            }
+            CborParser aa_parser;
+            CborValue aa_map;
+            CborError aa_err = cbor_parser_init(extensions.ps_additional_args.data,
+                                                extensions.ps_additional_args.len,
+                                                0, &aa_parser, &aa_map);
+            if (aa_err != CborNoError) {
+                CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+            }
+            if (!cbor_value_is_map(&aa_map)) {
+                CBOR_ERROR(CTAP2_ERR_CBOR_UNEXPECTED_TYPE);
+            }
+            if (!cbor_value_is_length_known(&aa_map)) {
+                CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+            }
+            CborValue aa_it;
+            aa_err = cbor_value_enter_container(&aa_map, &aa_it);
+            if (aa_err != CborNoError) {
+                CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+            }
+            while (!cbor_value_at_end(&aa_it)) {
+                if (!cbor_value_is_integer(&aa_it)) {
+                    free(arkg_kh_data);
+                    free(arkg_ctx_data);
+                    CBOR_ERROR(CTAP2_ERR_CBOR_UNEXPECTED_TYPE);
+                }
+                int64_t aa_key = 0;
+                aa_err = cbor_value_get_int64(&aa_it, &aa_key);
+                if (aa_err == CborNoError) {
+                    aa_err = cbor_value_advance_fixed(&aa_it);
+                }
+                if (aa_err != CborNoError) {
+                    free(arkg_kh_data);
+                    free(arkg_ctx_data);
+                    CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                }
+                if (aa_key == 3) {
+                    if (args_alg_present) {
+                        free(arkg_kh_data);
+                        free(arkg_ctx_data);
+                        CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                    }
+                    if (!cbor_value_is_integer(&aa_it)) {
+                        free(arkg_kh_data);
+                        free(arkg_ctx_data);
+                        CBOR_ERROR(CTAP2_ERR_CBOR_UNEXPECTED_TYPE);
+                    }
+                    aa_err = cbor_value_get_int64(&aa_it, &args_alg);
+                    if (aa_err == CborNoError) {
+                        aa_err = cbor_value_advance_fixed(&aa_it);
+                    }
+                    if (aa_err != CborNoError) {
+                        free(arkg_kh_data);
+                        free(arkg_ctx_data);
+                        CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                    }
+                    args_alg_present = true;
+                }
+                else if (aa_key == -1) {
+                    if (arkg_kh_data != NULL) {
+                        free(arkg_kh_data);
+                        free(arkg_ctx_data);
+                        CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                    }
+                    if (!cbor_value_is_byte_string(&aa_it)) {
+                        free(arkg_ctx_data);
+                        CBOR_ERROR(CTAP2_ERR_CBOR_UNEXPECTED_TYPE);
+                    }
+                    aa_err = cbor_value_dup_byte_string(&aa_it, &arkg_kh_data, &arkg_kh_len, &aa_it);
+                    if (aa_err != CborNoError) {
+                        free(arkg_kh_data);
+                        free(arkg_ctx_data);
+                        CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                    }
+                }
+                else if (aa_key == -2) {
+                    if (arkg_ctx_data != NULL) {
+                        free(arkg_kh_data);
+                        free(arkg_ctx_data);
+                        CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                    }
+                    if (!cbor_value_is_byte_string(&aa_it)) {
+                        free(arkg_kh_data);
+                        CBOR_ERROR(CTAP2_ERR_CBOR_UNEXPECTED_TYPE);
+                    }
+                    aa_err = cbor_value_dup_byte_string(&aa_it, &arkg_ctx_data, &arkg_ctx_len, &aa_it);
+                    if (aa_err != CborNoError) {
+                        free(arkg_kh_data);
+                        free(arkg_ctx_data);
+                        CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                    }
+                }
+                else {
+                    aa_err = cbor_value_advance(&aa_it);
+                    if (aa_err != CborNoError) {
+                        free(arkg_kh_data);
+                        free(arkg_ctx_data);
+                        CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+                    }
+                }
+            }
+            aa_err = cbor_value_leave_container(&aa_map, &aa_it);
+            if (aa_err != CborNoError) {
+                free(arkg_kh_data);
+                free(arkg_ctx_data);
+                CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
+            }
+
+            /* v4 step 6: args[alg] must be present and equal chosenAlg */
+            if (!args_alg_present || args_alg != cred_ps_alg) {
+                free(arkg_kh_data);
+                free(arkg_ctx_data);
+                CBOR_ERROR(CTAP2_ERR_INVALID_CREDENTIAL);
+            }
+        }
+
+        int ps_ret = 0;
+        if (ps_algorithm_is_arkg(cred_ps_alg)) {
+            /* v4 step 7: additional_args (key 7) required for ARKG */
+            if (extensions.ps_additional_args.present != true) {
+                CBOR_ERROR(CTAP2_ERR_MISSING_PARAMETER);
+            }
+            /* Split-ARKG tbs is a pre-hashed digest (1..64 bytes, matching YubiKey 5.8) */
+            if (extensions.ps_tbs.len == 0) {
+                free(arkg_kh_data);
+                free(arkg_ctx_data);
+                CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
+            }
+            if (extensions.ps_tbs.len > 64) {
+                free(arkg_kh_data);
+                free(arkg_ctx_data);
+                CBOR_ERROR(CTAP1_ERR_INVALID_LEN);
+            }
+            if (!(arkg_kh_data && arkg_kh_len == ARKG_KH_LEN && arkg_ctx_data && arkg_ctx_len <= 64)) {
+                free(arkg_kh_data);
+                free(arkg_ctx_data);
+                CBOR_ERROR(CTAP2_ERR_INVALID_CREDENTIAL);
+            }
+
+            mbedtls_mpi arkg_sk_bl, arkg_sk_kem;
+            mbedtls_mpi_init(&arkg_sk_bl);
+            mbedtls_mpi_init(&arkg_sk_kem);
+            {
+                mbedtls_ecp_point pk_bl_tmp, pk_kem_tmp;
+                mbedtls_ecp_point_init(&pk_bl_tmp);
+                mbedtls_ecp_point_init(&pk_kem_tmp);
+                ps_ret = arkg_derive_seed_keys(key_seed, key_seed_len,
+                                               &arkg_sk_bl, &pk_bl_tmp,
+                                               &arkg_sk_kem, &pk_kem_tmp);
+                mbedtls_ecp_point_free(&pk_bl_tmp);
+                mbedtls_ecp_point_free(&pk_kem_tmp);
+            }
+
+            if (ps_ret != 0) {
+                mbedtls_mpi_free(&arkg_sk_bl);
+                mbedtls_mpi_free(&arkg_sk_kem);
+                free(arkg_kh_data);
+                free(arkg_ctx_data);
+                CBOR_ERROR(CTAP2_ERR_INVALID_CREDENTIAL);
+            }
+
+            mbedtls_ecp_keypair derived_key;
+            mbedtls_ecp_keypair_init(&derived_key);
+            ps_ret = arkg_derive_private_key(&arkg_sk_bl, &arkg_sk_kem,
+                                             arkg_kh_data, arkg_kh_len,
+                                             arkg_ctx_data, arkg_ctx_len,
+                                             &derived_key);
+            if (ps_ret == 0) {
+                ps_ret = mbedtls_ecdsa_write_signature(&derived_key,
+                    MBEDTLS_MD_SHA256,
+                    extensions.ps_tbs.data, extensions.ps_tbs.len,
+                    ps_sig_buf, sizeof(ps_sig_buf), &ps_sig_len,
+                    random_fill_iterator, NULL);
+            }
+
+            mbedtls_ecp_keypair_free(&derived_key);
+            mbedtls_mpi_free(&arkg_sk_bl);
+            mbedtls_mpi_free(&arkg_sk_kem);
+            free(arkg_kh_data);
+            free(arkg_ctx_data);
+
+            if (ps_ret != 0) {
+                CBOR_ERROR(CTAP2_ERR_INVALID_CREDENTIAL);
+            }
+        }
+        else {
+            free(arkg_kh_data);
+            free(arkg_ctx_data);
+
+            /* Non-ARKG (ES256/ESP256): derive signing key, SHA-256 hash tbs, sign */
+            mbedtls_ecp_keypair ps_sign_key;
+            mbedtls_ecp_keypair_init(&ps_sign_key);
+            ps_ret = ps_load_signing_key(key_seed, &ps_sign_key);
+            if (ps_ret == 0) {
+                uint8_t ps_hash[32] = {0};
+                ps_ret = mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                                    extensions.ps_tbs.data, extensions.ps_tbs.len,
+                                    ps_hash);
+                if (ps_ret == 0) {
+                    ps_ret = mbedtls_ecdsa_write_signature(&ps_sign_key,
+                        MBEDTLS_MD_SHA256,
+                        ps_hash, sizeof(ps_hash),
+                        ps_sig_buf, sizeof(ps_sig_buf), &ps_sig_len,
+                        random_fill_iterator, NULL);
+                }
+                mbedtls_platform_zeroize(ps_hash, sizeof(ps_hash));
+            }
+            mbedtls_ecp_keypair_free(&ps_sign_key);
+
+            if (ps_ret != 0) {
+                CBOR_ERROR(CTAP2_ERR_INVALID_CREDENTIAL);
+            }
+        }
+    }
+#endif
     if (selcred && extensions.present == true) {
         cbor_encoder_init(&encoder, ext, sizeof(ext), 0);
         int l = 0;
@@ -654,6 +1038,11 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
         if (extensions.thirdPartyPayment == ptrue) {
             l++;
         }
+#ifdef ENABLE_PREVIEW_SIGN
+        if (extensions.previewSign == ptrue) {
+            l++;
+        }
+#endif
         if (l > 0) {
             CBOR_CHECK(cbor_encoder_create_map(&encoder, &mapEncoder, l));
             if (credBlob == ptrue) {
@@ -723,6 +1112,16 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
                 encrypt((uint8_t)hmacSecretPinUvAuthProtocol, sharedSecret, out1, (uint16_t)(salt_enc.len - poff), hmac_res);
                 CBOR_CHECK(cbor_encode_byte_string(&mapEncoder, hmac_res, salt_enc.len));
             }
+#ifdef ENABLE_PREVIEW_SIGN
+            if (extensions.previewSign == ptrue) {
+                CBOR_CHECK(cbor_encode_text_stringz(&mapEncoder, "previewSign"));
+                CborEncoder psMapEncoder;
+                CBOR_CHECK(cbor_encoder_create_map(&mapEncoder, &psMapEncoder, 1));
+                CBOR_CHECK(cbor_encode_uint(&psMapEncoder, 6));
+                CBOR_CHECK(cbor_encode_byte_string(&psMapEncoder, ps_sig_buf, ps_sig_len));
+                CBOR_CHECK(cbor_encoder_close_container(&mapEncoder, &psMapEncoder));
+            }
+#endif
             if (extensions.thirdPartyPayment == ptrue) {
                 CBOR_CHECK(cbor_encode_text_stringz(&mapEncoder, "thirdPartyPayment"));
                 if (selcred->extensions.thirdPartyPayment == ptrue) {
@@ -921,6 +1320,11 @@ err:
     CBOR_FREE_BYTE_STRING(kay);
     CBOR_FREE_BYTE_STRING(salt_enc);
     CBOR_FREE_BYTE_STRING(salt_auth);
+#ifdef ENABLE_PREVIEW_SIGN
+    CBOR_FREE_BYTE_STRING(extensions.ps_key_handle);
+    CBOR_FREE_BYTE_STRING(extensions.ps_tbs);
+    CBOR_FREE_BYTE_STRING(extensions.ps_additional_args);
+#endif
     if (asserted == false) {
         for (int i = 0; i < MAX_CREDENTIAL_COUNT_IN_LIST; i++) {
             credential_free(&creds[i]);
