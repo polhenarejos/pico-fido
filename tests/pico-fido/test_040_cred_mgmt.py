@@ -24,6 +24,7 @@ import time
 import random
 from fido2.ctap import CtapError
 from fido2.ctap2 import CredentialManagement
+from fido2 import cbor
 from fido2.utils import sha256
 from fido2.ctap2.pin import PinProtocolV2, ClientPin
 from binascii import hexlify
@@ -184,6 +185,50 @@ def test_enumarate_creds(MC_RK_Res, device):
     assert_cred_response_has_all_fields(res[0])
     res = credMgmt.enumerate_creds(sha256(b"missing.com"))
     assert not res
+
+def test_preview_credential_management_requires_permission(device):
+    device.reset()
+    ctap = device.client()._backend.ctap2
+    client_pin = ClientPin(ctap)
+    client_pin.set_pin(PIN)
+    protocol = PinProtocolV2()
+
+    token = client_pin.get_pin_token(PIN, permissions=ClientPin.PERMISSION.CREDENTIAL_MGMT)
+    response = ctap.send_cbor(0x41, {
+        1: 1,
+        3: protocol.VERSION,
+        4: protocol.authenticate(token, b"\x01"),
+    })
+    assert 1 in response
+    assert 2 in response
+
+    scoped_token = client_pin.get_pin_token(
+        PIN,
+        permissions=ClientPin.PERMISSION.GET_ASSERTION,
+        permissions_rpid="preview.example",
+    )
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(0x41, {
+            1: 1,
+            3: protocol.VERSION,
+            4: protocol.authenticate(scoped_token, b"\x01"),
+        })
+    assert error.value.code == CtapError.ERR.PIN_AUTH_INVALID
+
+    scoped_cm_token = client_pin.get_pin_token(
+        PIN,
+        permissions=ClientPin.PERMISSION.CREDENTIAL_MGMT,
+        permissions_rpid="allowed.example",
+    )
+    rp_params = {1: sha256(b"other.example")}
+    with pytest.raises(CtapError) as error:
+        ctap.send_cbor(0x41, {
+            1: 4,
+            2: rp_params,
+            3: protocol.VERSION,
+            4: protocol.authenticate(scoped_cm_token, b"\x04" + cbor.encode(rp_params)),
+        })
+    assert error.value.code == CtapError.ERR.PIN_AUTH_INVALID
 
 def test_enumerate_preserves_curve_explicit_algorithm(device, client_pin_set):
     rp = {"id": "curve-alias.example", "name": "Curve Alias"}

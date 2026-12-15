@@ -126,8 +126,8 @@ void clearUserVerifiedFlag(void) {
 }
 
 void clearPinUvAuthTokenPermissionsExceptLbw(void) {
-    if (paut.in_use == true && paut.permissions != CTAP_PERMISSION_LBW) {
-        paut.permissions = CTAP_PERMISSION_LBW;
+    if (paut.in_use == true && (paut.permissions & ~CTAP_PERMISSION_LBW) != 0) {
+        paut.permissions &= CTAP_PERMISSION_LBW;
         fido_object_authorization_session_invalidate();
     }
 }
@@ -144,7 +144,7 @@ static void stopUsingPinUvAuthToken(void) {
     paut.user_present = paut.user_verified = false;
     user_present_time_limit = 0;
     if (token_active) {
-        fido_object_authorization_session_invalidate();
+        resetPinUvAuthToken();
     }
 }
 
@@ -229,6 +229,7 @@ static void resetAuthToken(bool persistent) {
     uint8_t t[32];
     random_fill_buffer(BYTE_ARRAY(t, sizeof(t)));
     file_put_data(ef, CONST_BYTE_ARRAY(t, sizeof(t)));
+    mbedtls_platform_zeroize(t, sizeof(t));
     flash_commit();
 }
 
@@ -293,6 +294,23 @@ int verify(uint8_t protocol, const uint8_t *key, const uint8_t *data, uint16_t l
         return mbedtls_ct_memcmp(sign, hmac, 32);
     }
     return -1;
+}
+
+int verify_paut(uint8_t protocol, const uint8_t *data, uint16_t len, uint8_t *sign, size_t sign_len) {
+    size_t expected_sign_len;
+    if (protocol == 1) {
+        expected_sign_len = 16;
+    }
+    else if (protocol == 2) {
+        expected_sign_len = 32;
+    }
+    else {
+        return -1;
+    }
+    if (paut.in_use == false || paut.data == NULL || paut.len != 32 || sign == NULL || sign_len != expected_sign_len || (data == NULL && len != 0)) {
+        return -1;
+    }
+    return verify(protocol, paut.data, data, len, sign);
 }
 
 int verify_hmac_secret(uint8_t protocol, const uint8_t *key, const uint8_t *data, uint16_t len, const uint8_t *sign, uint16_t sign_len) {
