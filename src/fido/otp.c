@@ -415,11 +415,6 @@ static void otp_status_cache_refresh(void) {
     otp_status_config_flags = otp_status_flags();
 }
 
-int picokey_init(void) {
-    otp_status_cache_refresh();
-    return PICOKEYS_OK;
-}
-
 void init_otp(void) {
     if (scanned == false) {
         scan_all();
@@ -456,6 +451,7 @@ void init_otp(void) {
         }
         scanned = true;
         flash_commit();
+        otp_status_cache_refresh();
     }
 }
 static uint16_t calculate_crc(const uint8_t *data, size_t data_len) {
