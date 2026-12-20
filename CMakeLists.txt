@@ -71,6 +71,14 @@ configure_bool_option(
     "Pico Vault: \t\t enabled"
 )
 
+option(ENABLE_PREVIEW_SIGN "Enable/disable previewSign raw-signing extension" OFF)
+configure_bool_option(
+    ENABLE_PREVIEW_SIGN
+    ENABLE_PREVIEW_SIGN
+    "previewSign Extension: \t\t enabled"
+    "previewSign Extension: \t\t disabled"
+)
+
 if(FORBID_DISABLE_AUV)
     add_compile_definitions(FORBID_DISABLE_AUV=1)
 endif()
@@ -145,6 +153,12 @@ list(APPEND SOURCES
 
 if(NOT DISABLE_PICO_VAULT)
     list(APPEND SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/fido/fido_vault.c)
+endif()
+
+if(ENABLE_PREVIEW_SIGN)
+    list(APPEND SOURCES
+        ${CMAKE_CURRENT_LIST_DIR}/src/fido/arkg.c
+    )
 endif()
 
 if(ENABLE_OATH_APP)
