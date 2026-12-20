@@ -772,10 +772,6 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
         md = NULL;
     }
 #endif
-    if (md != NULL) {
-        ret = mbedtls_md(md, aut_data, aut_data_len + clientDataHash.len, hash);
-    }
-
     bool self_attestation = true;
     if (enterpriseAttestation == 2 || (ka && ka->use_self_attestation == pfalse)) {
         mbedtls_ecp_keypair_free(&ekey);
@@ -786,11 +782,18 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
         }
         ret = mbedtls_ecp_read_key(MBEDTLS_ECP_DP_SECP256R1, &ekey, key, 32);
         mbedtls_platform_zeroize(key, sizeof(key));
+        if (ret != 0) {
+            mbedtls_ecp_keypair_free(&ekey);
+            CBOR_ERROR(CTAP2_ERR_PROCESSING);
+        }
         md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
         self_attestation = false;
     }
     if (md != NULL) {
-        ret = mbedtls_ecdsa_write_signature(&ekey, mbedtls_md_get_type(md), hash, mbedtls_md_get_size(md), sig, sizeof(sig), &olen, random_fill_iterator, NULL);
+        ret = mbedtls_md(md, aut_data, aut_data_len + clientDataHash.len, hash);
+        if (ret == 0) {
+            ret = mbedtls_ecdsa_write_signature(&ekey, mbedtls_md_get_type(md), hash, mbedtls_md_get_size(md), sig, sizeof(sig), &olen, random_fill_iterator, NULL);
+        }
     }
 #ifdef MBEDTLS_EDDSA_C
     else {

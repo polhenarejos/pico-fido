@@ -21,6 +21,9 @@
 from fido2.client import CtapError
 from fido2.cose import ES256, ES384, ES512, EdDSA
 from fido2.hid import CTAPHID
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
 from utils import ES256K
 import pytest
 
@@ -49,6 +52,20 @@ def test_curve_explicit_algorithm_is_preserved(device):
 
 def test_attestation_format(MCRes):
     assert MCRes['res'].attestation_object.fmt in ["packed", "tpm", "android-key", "adroid-safetynet"]
+
+@pytest.mark.parametrize("alg", [ES256.ALGORITHM, ES384.ALGORITHM, ES512.ALGORITHM, EdDSA.ALGORITHM])
+def test_device_attestation_uses_sha256(device, info, alg):
+    if {"alg": alg, "type": "public-key"} not in info.algorithms:
+        pytest.skip("algorithm is not advertised by this authenticator")
+
+    result = device.MC(rp={"id": "login.microsoft.com", "name": "Microsoft"},
+                       key_params=[{"alg": alg, "type": "public-key"}])
+    att = result["res"]
+    assert att.fmt == "packed"
+    assert att.att_stmt["alg"] == ES256.ALGORITHM
+    assert len(att.att_stmt["x5c"]) == 1
+    key = x509.load_der_x509_certificate(att.att_stmt["x5c"][0]).public_key()
+    key.verify(att.att_stmt["sig"], att.auth_data + result["req"]["client_data_hash"], ec.ECDSA(hashes.SHA256()))
 
 def test_authdata_length(MCRes):
     assert len(MCRes['res'].attestation_object.auth_data) >= 77
