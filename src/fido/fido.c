@@ -52,6 +52,28 @@ extern uint8_t current_fido_operation;
 
 static int fido_unload(void);
 
+bool fido_curve_is_enabled(uint32_t curve) {
+#ifndef ENABLE_EMULATION
+    return fido_curve_enabled_by_mask(phy_data.enabled_curves, phy_data.enabled_curves_present, curve);
+#else
+    (void)curve;
+    return true;
+#endif
+}
+
+bool fido_mldsa_alg_is_enabled(int alg) {
+    if (alg == FIDO2_ALG_MLDSA44) {
+        return fido_curve_is_enabled(PHY_ALG_MLDSA44);
+    }
+    if (alg == FIDO2_ALG_MLDSA65) {
+        return fido_curve_is_enabled(PHY_ALG_MLDSA65);
+    }
+    if (alg == FIDO2_ALG_MLDSA87) {
+        return fido_curve_is_enabled(PHY_ALG_MLDSA87);
+    }
+    return false;
+}
+
 pinUvAuthToken_t paut = { 0 };
 persistentPinUvAuthToken_t ppaut = { 0 };
 

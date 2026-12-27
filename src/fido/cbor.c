@@ -202,6 +202,25 @@ CborError COSE_key(mbedtls_ecp_keypair *key, int alg, CborEncoder *mapEncoderPar
     return COSE_key_params(crv, alg, &key->grp, &key->Q, mapEncoderParent, mapEncoder);
 }
 
+#ifdef ENABLE_PQC
+CborError COSE_mldsa_key(int alg, const uint8_t *public_key, size_t public_key_len, CborEncoder *mapEncoderParent, CborEncoder *mapEncoder) {
+    CborError error = CborNoError;
+    if (!public_key || !fido_is_mldsa_alg(alg) || public_key_len != fido_mldsa_public_key_size(alg)) {
+        return CborErrorIllegalType;
+    }
+    CBOR_CHECK(cbor_encoder_create_map(mapEncoderParent, mapEncoder, 3));
+    CBOR_CHECK(cbor_encode_uint(mapEncoder, 1));
+    CBOR_CHECK(cbor_encode_uint(mapEncoder, 7));
+    CBOR_CHECK(cbor_encode_uint(mapEncoder, 3));
+    CBOR_CHECK(cbor_encode_negative_int(mapEncoder, -alg));
+    CBOR_CHECK(cbor_encode_negative_int(mapEncoder, 1));
+    CBOR_CHECK(cbor_encode_byte_string(mapEncoder, public_key, public_key_len));
+    CBOR_CHECK(cbor_encoder_close_container(mapEncoderParent, mapEncoder));
+err:
+    return error;
+}
+#endif
+
 CborError COSE_cached_key(const uint8_t *data, size_t data_len, CborEncoder *mapEncoderParent, CborEncoder *mapEncoder) {
     if (!data || data_len == 0 || !mapEncoderParent || !mapEncoder) {
         return CborErrorIllegalType;
@@ -221,6 +240,28 @@ CborError COSE_cached_key(const uint8_t *data, size_t data_len, CborEncoder *map
         CBOR_FREE_BYTE_STRING(x);
         CBOR_FREE_BYTE_STRING(y);
         return error == CborNoError ? CborErrorImproperValue : error;
+    }
+    if (kty == 7) {
+#ifdef ENABLE_PQC
+        if (!fido_is_mldsa_alg((int)alg) || y.present || crv != 0 || x.len != fido_mldsa_public_key_size((int)alg)) {
+            CBOR_FREE_BYTE_STRING(x);
+            CBOR_FREE_BYTE_STRING(y);
+            return CborErrorImproperValue;
+        }
+        CBOR_CHECK(cbor_encoder_create_map(mapEncoderParent, mapEncoder, 3));
+        CBOR_CHECK(cbor_encode_int(mapEncoder, 1));
+        CBOR_CHECK(cbor_encode_int(mapEncoder, kty));
+        CBOR_CHECK(cbor_encode_int(mapEncoder, 3));
+        CBOR_CHECK(cbor_encode_int(mapEncoder, alg));
+        CBOR_CHECK(cbor_encode_int(mapEncoder, -1));
+        CBOR_CHECK(cbor_encode_byte_string(mapEncoder, x.data, x.len));
+        CBOR_CHECK(cbor_encoder_close_container(mapEncoderParent, mapEncoder));
+        goto err;
+#else
+        CBOR_FREE_BYTE_STRING(x);
+        CBOR_FREE_BYTE_STRING(y);
+        return CborErrorImproperValue;
+#endif
     }
     CBOR_CHECK(cbor_encoder_create_map(mapEncoderParent, mapEncoder, y.present ? 5 : 4));
     CBOR_CHECK(cbor_encode_int(mapEncoder, 1));
@@ -271,7 +312,12 @@ CborError COSE_read_key(CborValue *f, int64_t *kty, int64_t *alg, int64_t *crv, 
             CBOR_FIELD_GET_INT(*alg, 0);
         }
         else if (kkey == -1) {
-            CBOR_FIELD_GET_INT(*crv, 0);
+            if (cbor_value_is_byte_string(&_f0)) {
+                CBOR_FIELD_GET_BYTES(*kax, 0);
+            }
+            else {
+                CBOR_FIELD_GET_INT(*crv, 0);
+            }
         }
         else if (kkey == -2) {
             CBOR_FIELD_GET_BYTES(*kax, 0);
