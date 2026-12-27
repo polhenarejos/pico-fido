@@ -20,6 +20,8 @@ cmake_minimum_required(VERSION 3.13)
 set(USB_VID 0x2E8A)
 set(USB_PID 0x10FE)
 
+set(ENABLE_PQC ON CACHE BOOL "Enable/disable PQC support" ON)
+
 if(ESP_PLATFORM)
     set(PICOKEYS_COMPONENTS fido)
     include($ENV{IDF_PATH}/tools/cmake/project.cmake)
