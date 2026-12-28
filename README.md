@@ -8,7 +8,8 @@ Pico FIDO includes the following features:
 
 - CTAP 2.3 / CTAP 1
 - Authenticated passkey export and import through the open-source Pico Vault
-- FIDO 2.3 extensions, including UVM, third-party payments, and PIN complexity policy
+- FIDO 2.3 extensions, including UVM, third-party payments, and minimum PIN length
+- PIN policies for complexity, minimum length, forced change, `alwaysUv`, and `makeCredUvNotRqd`
 - WebAuthn
 - U2F
 - HMAC-Secret extension
@@ -16,15 +17,23 @@ Pico FIDO includes the following features:
 - User presence enforcement through physical button
 - User verification with PIN
 - Discoverable credentials (resident keys)
-- Configurable policy to deny creation of resident/discoverable credentials
-- Credential expiration and revocation metadata
-- Credential management
-- ECDSA and EDDSA authentication
-- Support for SECP256R1, SECP384R1, SECP521R1, SECP256K1 and Ed25519 curves
+- Configurable no-resident-keys policy to reject new discoverable credentials
+- Credential management with RP and token authorization, larger credential sets, cancellation, and user-information updates
+- Per-credential physical-presence requirements, expiration, and revocation. Expired and revoked credentials are excluded from normal use; timed expiration requires a configured clock.
+- ECDSA and EdDSA authentication on NIST and Brainpool curves, secp256k1, Ed25519, and Ed448 when EdDSA is enabled
+- ML-DSA-44, ML-DSA-65, and ML-DSA-87 FIDO credential creation and assertion support
+- Fine-grained device configuration for enabling supported curves and ML-DSA variants
+- Silent authentication, multiple-credential assertions, and large-blob credential support
+- FIDO transport over USB HID and CCID, with FIDO operation-status events
+- Signature counters are saved before signing; CTAP reset clears FIDO state without clearing OATH or OTP data
 - App registration and login
 - Device selection
 - Support for vendor configuration
 - Backup with 24 words
+- Pico Vault authenticated credential export and import with cross-board restore and X448-based enrollment
+- ChaCha20-Poly1305 and AES-GCM Vault encryption profiles, including two-layer profiles
+- Vault can be disabled at build time or made unavailable through device physical configuration
+- Imported credentials are marked separately from native credentials and do not advance the destination's native signature counter
 - Secure lock to protect the device from flash dumps
 - Permissions support (MC, GA, CM, ACFG, LBW)
 - Authenticator configuration
@@ -36,6 +45,8 @@ Pico FIDO includes the following features:
 - Large blobs support (2048 bytes max)
 - OATH (based on YKOATH protocol specification)
 - TOTP / HOTP
+- Bulk OATH credential listing and code calculation
+- OATH/OTP access-code, PIN, and touch enforcement
 - Yubikey One Time Password
 - Challenge-response generation
 - Emulated keyboard interface
@@ -45,8 +56,14 @@ Pico FIDO includes the following features:
 - Nitrokey nitropy and nitroapp compatible
 - Secure Boot and Secure Lock in RP2350 and ESP32-S3 MCUs
 - One Time Programming to store the master key that encrypts all resident keys and seeds.
+- Authenticated storage containers for credentials, OATH, OTP, and Vault data, with migration support and recovery from interrupted flash writes
 - Rescue interface to allow recovery of the device if it becomes unresponsive or undetectable.
+- Rescue diagnostics for firmware build and flash information
 - LED customization with PicoKey App.
+
+## PQC and credential profiles
+
+Post-quantum support is enabled by default in fresh CMake configurations. ML-DSA-44, ML-DSA-65, and ML-DSA-87 can be used as FIDO credential algorithms. ML-KEM-512, ML-KEM-768, and ML-KEM-1024 are included in the SDK build, but are not exposed as CTAP credential algorithms.
 
 The authenticated credential export and import design is described in Pol
 Henarejos, [*Vaulted Passkeys: A Device-Bound Proposal for Authenticated
@@ -85,6 +102,8 @@ PICO_SDK_PATH=/path/to/pico-sdk cmake .. -DPICO_BOARD=board_type -DUSB_VID=0x123
 make
 ```
 Note that `PICO_BOARD`, `USB_VID` and `USB_PID` are optional. If not provided, `pico` board and VID/PID `FEFF:FCFD` will be used.
+
+PQC is enabled by default; pass `-DENABLE_PQC=ON` to make this explicit. To select the NIST strict profile for new credentials, add `-DNIST_STRICT=ON`. That profile allows ML-DSA, ES384, and ES512, plus Ed448 when built with `-DENABLE_EDDSA=ON`; P-256 remains available for CTAP key agreement. The default profile allows the algorithms supported by the build and enabled in device configuration, including standard and Brainpool curves, secp256k1, and Edwards algorithms when EdDSA is enabled. Device physical configuration can further enable or disable individual supported curves and ML-DSA variants.
 
 Additionally, you can pass the `VIDPID=value` parameter to build the firmware with a known VID/PID. The supported values are:
 
@@ -130,7 +149,7 @@ While processing, the Pico FIDO is busy and cannot receive additional commands u
 
 ## Driver
 
-Pico FIDO uses the `HID` driver, which is present in all operating systems. It should be detected by all OS and browser/applications just like normal USB FIDO keys.
+Pico FIDO exposes FIDO over USB HID and CCID. HID is supported by common operating systems and browsers; CCID provides the smart-card transport used by PC/SC applications and the OATH/OTP applets when they are enabled.
 
 ## Tests
 
