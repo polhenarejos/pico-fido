@@ -71,6 +71,9 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
     uint8_t *raw_subpara = NULL;
     size_t raw_subpara_len = 0;
     bool asserted = false, pinUvAuthProtocol_present = false;
+#ifdef ENABLE_PQC
+    fido_mldsa_keypair_t mldsa_keypair = {0};
+#endif
 
     CBOR_CHECK(cbor_parser_init(data, len, 0, &parser, &map));
     uint64_t val_c = 1;
@@ -347,7 +350,6 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
         mbedtls_ecp_keypair_init(&key);
 #ifdef ENABLE_PQC
         bool use_mldsa_key = !use_cached_public_key && fido_is_mldsa_alg((int)cred.alg);
-        fido_mldsa_keypair_t mldsa_keypair = {0};
         if (use_mldsa_key && fido_mldsa_keypair((int)cred.alg, key_seed, key_seed_len, &mldsa_keypair) != 0) {
             credential_free(&cred);
             mbedtls_ecp_keypair_free(&key);
@@ -557,6 +559,9 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
     CBOR_CHECK(cbor_encoder_close_container(&encoder, &mapEncoder));
     resp_size = cbor_encoder_get_buffer_size(&encoder, ctap_resp->init.data + 1);
 err:
+#ifdef ENABLE_PQC
+    fido_mldsa_keypair_free(&mldsa_keypair);
+#endif
     credential_rp_free(&rp_record);
     CBOR_FREE_BYTE_STRING(pinUvAuthParam);
 
