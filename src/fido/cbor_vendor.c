@@ -384,6 +384,8 @@ static int cbor_vendor_generic(uint8_t cmd, const uint8_t *data, size_t len) {
 err:
     CBOR_FREE_BYTE_STRING(pinUvAuthParam);
     CBOR_FREE_BYTE_STRING(vendorParam);
+    CBOR_FREE_BYTE_STRING(kax);
+    CBOR_FREE_BYTE_STRING(kay);
 
     if (error != CborNoError) {
         if (error == CborErrorImproperValue) {

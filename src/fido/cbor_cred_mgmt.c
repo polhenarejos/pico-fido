@@ -65,6 +65,7 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
     CborByteString pinUvAuthParam = { 0 }, rpIdHash = { 0 };
     PublicKeyCredentialDescriptor credentialId = { 0 };
     PublicKeyCredentialUserEntity user = { 0 };
+    Credential cred = { 0 };
     CredentialRp rp_record = { 0 };
     size_t resp_size = 0;
     CborEncoder encoder, mapEncoder, mapEncoder2;
@@ -284,7 +285,6 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
             rpIdHash = rpIdHashx;
         }
         file_t *cred_ef = NULL;
-        Credential cred = { 0 };
         bool cred_loaded = false;
         uint16_t skip = 0;
         uint16_t scan_start = subcommand == 0x05 ? cred_scan_slot : 0;
@@ -520,7 +520,6 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
         for (int i = 0; i < MAX_RESIDENT_CREDENTIALS; i++) {
             file_t *ef = file_search((uint16_t)(EF_CRED + i));
             if (file_has_data(ef) && credential_resident_matches_id(ef, credentialId.id.data, credentialId.id.len)) {
-                Credential cred = { 0 };
                 uint8_t rp_id_hash[RP_ID_HASH_LEN];
                 if (credential_resident_rp_id_hash(ef, rp_id_hash) != PICOKEYS_OK || credential_load_resident(ef, rp_id_hash, &cred) != 0) {
                     CBOR_ERROR(CTAP2_ERR_NOT_ALLOWED);
@@ -562,6 +561,7 @@ err:
 #ifdef ENABLE_PQC
     fido_mldsa_keypair_free(&mldsa_keypair);
 #endif
+    credential_free(&cred);
     credential_rp_free(&rp_record);
     CBOR_FREE_BYTE_STRING(pinUvAuthParam);
 

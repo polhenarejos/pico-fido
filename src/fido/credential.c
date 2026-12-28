@@ -1190,6 +1190,7 @@ int credential_load_resident(const file_t *ef, const uint8_t *rp_id_hash, Creden
             }
         }
         if (ret == 0) {
+            CBOR_FREE_BYTE_STRING(cred->residentId);
             cred->require_button = require_button;
             cred->residentId.present = true;
             cred->residentId.len = CRED_RESIDENT_LEN;
