@@ -302,6 +302,25 @@ def test_rename_prefix_extension(reset_oath):
     exp = [TAG_NAME_LIST, len(new_name) + 1, TYPE_TOTP | ALG_SHA1] + list(new_name)
     assert resp == exp
 
+def test_rename_rejects_long_form_name_length(reset_oath):
+    old_name = b"rename"
+    key = list(b"secret")
+    put_data = [TAG_NAME, len(old_name)] + list(old_name)
+    put_data += [TAG_KEY, len(key) + 2, TYPE_TOTP | ALG_SHA1, 6] + key
+    send_apdu(reset_oath, INS_PUT, p1=0, p2=0, data=put_data)
+
+    accepted_name = bytes([ord("a")] * 127)
+    rename_data = [TAG_NAME, len(old_name)] + list(old_name)
+    rename_data += [TAG_NAME, len(accepted_name)] + list(accepted_name)
+    send_apdu(reset_oath, INS_RENAME, p1=0, p2=0, data=rename_data)
+
+    rejected_name = bytes([ord("b")] * 128)
+    rename_data = [TAG_NAME, len(accepted_name)] + list(accepted_name)
+    rename_data += [TAG_NAME, 0x81, len(rejected_name)] + list(rejected_name)
+    with pytest.raises(APDUResponse) as error:
+        send_apdu(reset_oath, INS_RENAME, p1=0, p2=0, data=rename_data)
+    assert [error.value.sw1, error.value.sw2] == [0x67, 0x00]
+
 def test_overwrite(reset_oath):
     data = data_name + data_key
     resp = send_apdu(reset_oath, INS_PUT, p1=0, p2=0, data=list(data))
