@@ -51,6 +51,10 @@ int random_fill_buffer(byte_array_t buffer) {
     return 0;
 }
 
+int randombytes(uint8_t *out, size_t outlen) {
+    return random_fill_buffer(BYTE_ARRAY(out, outlen));
+}
+
 int main(void) {
     static const mldsa_case_t modes[] = {
         {
