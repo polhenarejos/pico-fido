@@ -345,7 +345,18 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
         }
         mbedtls_ecp_keypair key;
         mbedtls_ecp_keypair_init(&key);
-        if (!use_cached_public_key && fido_load_key((int)cred.curve, key_seed, &key) != 0) {
+#ifdef ENABLE_PQC
+        bool use_mldsa_key = !use_cached_public_key && fido_is_mldsa_alg((int)cred.alg);
+        fido_mldsa_keypair_t mldsa_keypair = {0};
+        if (use_mldsa_key && fido_mldsa_keypair((int)cred.alg, key_seed, key_seed_len, &mldsa_keypair) != 0) {
+            credential_free(&cred);
+            mbedtls_ecp_keypair_free(&key);
+            CBOR_ERROR(CTAP2_ERR_NOT_ALLOWED);
+        }
+#else
+        bool use_mldsa_key = false;
+#endif
+        if (!use_cached_public_key && !use_mldsa_key && fido_load_key((int)cred.curve, key_seed, &key) != 0) {
             credential_free(&cred);
             mbedtls_ecp_keypair_free(&key);
             CBOR_ERROR(CTAP2_ERR_NOT_ALLOWED);
@@ -409,6 +420,11 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
         if (use_cached_public_key) {
             CBOR_CHECK(COSE_cached_key(cached_public_key, cached_public_key_len, &mapEncoder, &mapEncoder2));
         }
+#ifdef ENABLE_PQC
+        else if (use_mldsa_key) {
+            CBOR_CHECK(COSE_mldsa_key((int)cred.alg, mldsa_keypair.public_key, mldsa_keypair.public_key_len, &mapEncoder, &mapEncoder2));
+        }
+#endif
         else {
             CBOR_CHECK(COSE_key(&key, (int)cred.alg, &mapEncoder, &mapEncoder2));
         }

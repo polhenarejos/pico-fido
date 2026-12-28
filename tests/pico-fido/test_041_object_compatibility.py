@@ -236,6 +236,22 @@ def verify_upgrade(card) -> None:
     management = credential_management(device)
     assert_enumerated_public_key(management, state["rp"], state["public_key"])
 
+    mldsa_algorithms = {
+        item["alg"]
+        for item in device.client()._backend.info.algorithms
+        if item.get("type") == "public-key" and item.get("alg") in {-48, -49, -50}
+    }
+    if mldsa_algorithms:
+        algorithm = -48 if -48 in mldsa_algorithms else min(mldsa_algorithms)
+        registration = device.doMC(rp=state["rp"], user=state["user"], key_params=[{"alg": algorithm, "type": "public-key"}], rk=True)["res"].attestation_object
+        credential_data = registration.auth_data.credential_data
+        state["credential_id"] = credential_data.credential_id
+        state["public_key"] = dict(credential_data.public_key)
+        with STATE_FILE.open("wb") as output:
+            pickle.dump(state, output)
+        management = credential_management(device)
+        assert_enumerated_public_key(management, state["rp"], state["public_key"])
+
     new_rp = {"id": "container-compat.example", "name": "Container Compatibility"}
     new_user = {"id": b"container-user", "name": "container", "displayName": "Container User"}
     registration = device.doMC(rp=new_rp, user=new_user, rk=True)["res"].attestation_object
