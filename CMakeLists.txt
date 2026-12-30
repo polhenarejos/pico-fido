@@ -110,7 +110,7 @@ include(pico-keys-sdk/picokeys_sdk_import.cmake)
 if(ENABLE_PQC AND NOT ESP_PLATFORM)
     foreach(MLDSA_LEVEL 44 65 87)
         target_compile_definitions(mldsa${MLDSA_LEVEL} PRIVATE
-            "MLD_CONFIG_FILE=\"${CMAKE_CURRENT_LIST_DIR}/src/fido/mldsa_native_config.h\"")
+            "MLD_CONFIG_FILE=\"${CMAKE_CURRENT_LIST_DIR}/pico-keys-sdk/config/mldsa/mldsa_native_config.h\"")
     endforeach()
 endif()
 
