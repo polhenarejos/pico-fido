@@ -30,48 +30,18 @@ if [ "$#" -le 0 ]; then
     exit 1
 fi
 
-IFS=':' read -r -a ARR <<< "$1"
-
-if [ ${#ARR[@]} -ne 2 ]; then
-    echo "ERROR: Specify vendor and product ids as VID:PID (e.g., $0 CAFE:1234)"
+if ! [[ "$1" =~ [0-9a-fA-f]{4}:[0-9a-fA-F]{4} ]]
+then
+    echo "ERROR: Specify vendor and product ids as VID:PID,"
+    echo "       4 hexadecimal characters each, e.g.:"
+    echo
+    echo $0 CAFE:1234
+    echo
     exit 1
 fi
 
-VID=${ARR[0]}
-PID=${ARR[1]}
-
-if [ ${#VID} -ne 4 ]; then
-    echo "ERROR: VID length must be 4 hexadecimal characters"
-    exit 1
-fi
-
-if [ ${#PID} -ne 4 ]; then
-    echo "ERROR: PID length must be 4 hexadecimal characters"
-    exit 1
-fi
-
-if ! [[ $VID =~ ^[0-9A-Fa-f]{1,}$ ]] ; then
-    echo "ERROR: VID must contain hexadecimal characters"
-    exit 1
-fi
-
-if ! [[ $PID =~ ^[0-9A-Fa-f]{1,}$ ]] ; then
-    echo "ERROR: PID must contain hexadecimal characters"
-    exit 1
-fi
-
-UF2_FILE_IF="pico_fido.uf2"
-UF2_FILE_OF="$UF2_FILE_IF"
-
-if [ "$#" -ge 2 ]; then
-    UF2_FILE_IF="$2"
-    UF2_FILE_OF="$UF2_FILE_IF"
-fi
-
-if [ "$#" -ge 3 ]; then
-    UF2_FILE_OF="$3"
-fi
-
+UF2_FILE_IF="${2:-pico_fido.uf2}"
+UF2_FILE_OF="${3:-$UF2_FILE_IF}"
 
 echo -n "Patching ${UF2_FILE_IF}... "
 
@@ -80,15 +50,13 @@ if [[ ! -f "$UF2_FILE_IF" ]]; then
     exit 1
 fi
 
-if [ "$UF2_FILE_IF" != "$UF2_FILE_OF" ]; then
-    cp -R $UF2_FILE_IF $UF2_FILE_OF
-fi
+[ "$UF2_FILE_IF" = "$UF2_FILE_OF" ] || cp -R $UF2_FILE_IF $UF2_FILE_OF
 
-LITTLE_VID="\x${VID:2:2}\x${VID:0:2}"
-LITTLE_PID="\x${PID:2:2}\x${PID:0:2}"
+LITTLE_VID_PID="\x${1:2:2}\x${1:0:2}\x${1:7:2}\x${1:5:2}"
+ANCHOR="\x$VERSION_MINOR\x$VERSION_MAJOR\x01\x02\x03\x01\x00\x00"
 
-perl -pi -e "s/[\x00-\xff]{4}\x$VERSION_MINOR\x$VERSION_MAJOR\x01\x02\x03\x01\x00\x00/$LITTLE_VID$LITTLE_PID\x$VERSION_MINOR\x$VERSION_MAJOR\x01\x02\x03\x01\x00\x00/" $UF2_FILE_OF
+perl -pi -e "s/[\x00-\xff]{4}$ANCHOR/$LITTLE_VID_PID$ANCHOR/" $UF2_FILE_OF
 
 echo "Done!"
-echo ""
+echo
 echo "Patched file was saved in ${UF2_FILE_OF}"
