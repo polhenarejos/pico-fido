@@ -1,13 +1,13 @@
 {
   "legalHeader": "Submission of this statement and retrieval and use of this statement indicates acceptance of the appropriate agreement located at https://fidoalliance.org/metadata/metadata-legal-terms/.",
-  "description": "Pico FIDO Authenticator",
+  "description": "Pico FIDO Authenticator by PicoKeys",
   "friendlyNames": {
-    "en-US": "Pico Keys"
+    "en-US": "Pico FIDO"
   },
   "aaguid": "89fb94b7-06c9-3673-9b7e-30526d968145",
   "protocolFamily": "fido2",
   "schema": 3,
-  "authenticatorVersion": 2050,
+  "authenticatorVersion": 2052,
   "upv": [
     {
       "major": 1,
@@ -31,7 +31,8 @@
     "ed25519_eddsa_sha512_raw",
     "secp384r1_ecdsa_sha384_raw",
     "secp521r1_ecdsa_sha512_raw",
-    "secp256k1_ecdsa_sha256_raw"
+    "secp256k1_ecdsa_sha256_raw",
+    "ed448_eddsa_sha512_raw"
   ],
   "publicKeyAlgAndEncodings": [
     "cose"
@@ -71,7 +72,6 @@
       "U2F_V2",
       "FIDO_2_0",
       "FIDO_2_1",
-      "FIDO_2_2",
       "FIDO_2_3"
     ],
     "extensions": [
@@ -98,24 +98,28 @@
       "setMinPINLength": true,
       "makeCredUvNotRqd": false
     },
-    "maxMsgSize": 1024,
+    "maxMsgSize": 7609,
     "pinUvAuthProtocols": [
-      1,
-      2
+      2,
+      1
     ],
     "maxCredentialCountInList": 16,
     "maxCredentialIdLength": 1024,
     "algorithms": [
       {
-        "alg": -7,
+        "alg": -48,
         "type": "public-key"
       },
       {
-        "alg": -8,
+        "alg": -49,
         "type": "public-key"
       },
       {
-        "alg": -35,
+        "alg": -50,
+        "type": "public-key"
+      },
+      {
+        "alg": -52,
         "type": "public-key"
       },
       {
@@ -123,14 +127,54 @@
         "type": "public-key"
       },
       {
+        "alg": -53,
+        "type": "public-key"
+      },
+      {
+        "alg": -51,
+        "type": "public-key"
+      },
+      {
+        "alg": -35,
+        "type": "public-key"
+      },
+      {
+        "alg": -9,
+        "type": "public-key"
+      },
+      {
+        "alg": -7,
+        "type": "public-key"
+      },
+      {
+        "alg": -19,
+        "type": "public-key"
+      },
+      {
+        "alg": -8,
+        "type": "public-key"
+      },
+      {
         "alg": -47,
+        "type": "public-key"
+      },
+      {
+        "alg": -265,
+        "type": "public-key"
+      },
+      {
+        "alg": -267,
+        "type": "public-key"
+      },
+      {
+        "alg": -268,
         "type": "public-key"
       }
     ],
     "maxSerializedLargeBlobArray": 2048,
     "forcePINChange": false,
     "minPINLength": 4,
-    "firmwareVersion": 2050,
+    "firmwareVersion": 2052,
     "maxCredBlobLength": 128,
     "transports": [
       "usb",
@@ -143,11 +187,16 @@
         975890625828127,
         1195541514061282,
         1454937170350291,
-        2206788177639575
+        2206788177639575,
+        1572433893015801,
+        1377906609533693,
+        1596231309830448
+    ],
+    "transportsForReset": [
+      "usb",
+      "smart-card"
     ],
     "maxPINLength": 63,
-    "encCredStoreState": "",
-    "encIdentifier": "",
     "pinComplexityPolicy": false,
     "authenticatorConfigCommands": [
       1,

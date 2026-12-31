@@ -25,6 +25,8 @@ from fido2.ctap2.base import Ctap2
 
 CURVE_ALGORITHM_ALIASES = {
     -9: -7,
+    -51: -35,
+    -52: -36,
     -19: -8,
 }
 CURVE_ALGORITHMS = [
@@ -79,3 +81,26 @@ def test_make_credential_obeys_phy_curve_selection(device, info, algorithm):
     response = ctap.send_cbor(Ctap2.CMD.MAKE_CREDENTIAL, request)
     cose_key = _cose_key_from_auth_data(response[2])
     assert cose_key[3] == algorithm
+
+
+@pytest.mark.parametrize("fully_specified,legacy", [(-9, -7), (-51, -35), (-52, -36), (-19, -8)])
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_make_credential_negotiates_aliases_in_request_order(device, info, fully_specified, legacy, reverse_order):
+    advertised = {item["alg"] for item in info.algorithms if item.get("type") == "public-key"}
+    if fully_specified not in advertised or legacy not in advertised:
+        pytest.skip("both algorithm identifiers are not advertised")
+
+    algorithm_order = [fully_specified, legacy]
+    if reverse_order:
+        algorithm_order.reverse()
+    key_params = [{"type": "public-key", "alg": algorithm} for algorithm in algorithm_order]
+    ctap = device.client()._backend.ctap2
+    rp_id = f"curve-alias-order-{abs(fully_specified)}-{int(reverse_order)}.example.com"
+    request = _make_credential_request(rp_id, algorithm_order[0])
+    request[4] = key_params
+    response = ctap.send_cbor(
+        Ctap2.CMD.MAKE_CREDENTIAL,
+        request,
+    )
+    assert response[3]["alg"] == algorithm_order[0]
+    assert _cose_key_from_auth_data(response[2])[3] == algorithm_order[0]

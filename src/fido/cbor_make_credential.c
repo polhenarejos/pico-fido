@@ -351,7 +351,8 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
             continue;
         }
 #ifdef FIDO_NIST_STRICT
-        bool strict_algorithm = pubKeyCredParams[i].alg == FIDO2_ALG_ES384 || pubKeyCredParams[i].alg == FIDO2_ALG_ES512;
+        bool strict_algorithm = pubKeyCredParams[i].alg == FIDO2_ALG_ESP384 || pubKeyCredParams[i].alg == FIDO2_ALG_ES384 ||
+                                pubKeyCredParams[i].alg == FIDO2_ALG_ESP512 || pubKeyCredParams[i].alg == FIDO2_ALG_ES512;
 #ifdef MBEDTLS_EDDSA_C
         strict_algorithm = strict_algorithm || pubKeyCredParams[i].alg == FIDO2_ALG_ED448;
 #endif
