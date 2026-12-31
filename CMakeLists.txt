@@ -39,7 +39,24 @@ else()
     add_executable(pico_fido)
 endif()
 
-include(pico-keys-sdk/cmake/options.cmake)
+set(pico_keys_sdk_options "${CMAKE_CURRENT_SOURCE_DIR}/pico-keys-sdk/cmake/options.cmake")
+
+if(NOT EXISTS "${pico_keys_sdk_options}")
+    find_package(Git REQUIRED)
+
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" submodule update --init --recursive
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        RESULT_VARIABLE submodule_result
+    )
+    message(STATUS submodule_result=${submodule_result})
+
+    if(NOT submodule_result EQUAL 0 OR NOT EXISTS "${pico_keys_sdk_options}")
+        message(FATAL_ERROR "Could not initialize the required submodule.")
+    endif()
+endif()
+
+include("${pico_keys_sdk_options}")
 
 option(NIST_STRICT "Use ML-DSA, ES384, and ES512 (plus Ed448 when EdDSA is enabled) for new credentials" OFF)
 if(NIST_STRICT)
